@@ -1,16 +1,16 @@
 """
-训练脚本 - 支持多种任务和数据源
+璁?粌鑴氭湰 - 鏀?寔澶氱?浠诲姟鍜屾暟鎹?簮
 
-支持的任务：
-- hi: 健康指数回归
-- risk: 风险预测二分类
-- arcface: ArcFace 分类（需要标签）
+鏀?寔鐨勪换鍔★細
+- hi: 鍋ュ悍鎸囨暟鍥炲綊
+- risk: 椋庨櫓棰勬祴浜屽垎绫?
+- arcface: ArcFace 鍒嗙被锛堥渶瑕佹爣绛撅級
 
-支持的数据源：
-- cwru: CWRU 处理后的 npy 数据
-- sound: 本地 xlsx 文件
-- sound_api: 从 API 获取
-- sound_api_cache: 从 NPZ 缓存加载（新增）
+鏀?寔鐨勬暟鎹?簮锛?
+- cwru: CWRU 澶勭悊鍚庣殑 npy 鏁版嵁
+- sound: 鏈?湴 xlsx 鏂囦欢
+- sound_api: 浠?API 鑾峰彇
+- sound_api_cache: 浠?NPZ 缂撳瓨鍔犺浇锛堟柊澧烇級
 """
 import os
 import sys
@@ -29,7 +29,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 
-# 确保项目根目录在 sys.path 中
+# 纭?繚椤圭洰鏍圭洰褰曞湪 sys.path 涓?
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
@@ -44,12 +44,12 @@ from dl.sound_api_data_loader import get_sound_api_dataloaders
 from dl.model import build_backbone
 from dl.loss import ArcMarginProduct
 
-# 类别 id → 可读名（与 CWRU/项目约定一致），评估/推理时输出用
+# 绫诲埆 id 鈫?鍙??鍚嶏紙涓?CWRU/椤圭洰绾﹀畾涓?鑷达級锛岃瘎浼?鎺ㄧ悊鏃惰緭鍑虹敤
 CLASS_ID_TO_NAME = {0: "Normal", 1: "B", 2: "IR", 3: "OR"}
 
 
 class RegressionHead(nn.Module):
-    """回归头：输出单个标量"""
+    """鍥炲綊澶达細杈撳嚭鍗曚釜鏍囬噺"""
     def __init__(self, in_features: int = 512, dropout: float = 0.0):
         super().__init__()
         self.dropout = nn.Dropout(p=dropout) if dropout > 0 else nn.Identity()
@@ -61,7 +61,7 @@ class RegressionHead(nn.Module):
 
 
 class BinaryClassificationHead(nn.Module):
-    """二分类头：输出单个 logit"""
+    """浜屽垎绫诲ご锛氳緭鍑哄崟涓?logit"""
     def __init__(self, in_features: int = 512, dropout: float = 0.0):
         super().__init__()
         self.dropout = nn.Dropout(p=dropout) if dropout > 0 else nn.Identity()
@@ -73,28 +73,32 @@ class BinaryClassificationHead(nn.Module):
 
 
 class MultiTaskHead(nn.Module):
-    """共享骨干的多头输出：risk/fault/condition"""
+    """鍏变韩楠ㄥ共鐨勫?澶磋緭鍑猴細risk/fault/condition"""
 
     def __init__(
         self,
         in_features: int = 512,
         n_fault_classes: int = 4,
         n_condition_classes: int = 4,
+        use_condition_head: bool = False,
         dropout: float = 0.0,
     ):
         super().__init__()
         self.dropout = nn.Dropout(p=dropout) if dropout > 0 else nn.Identity()
         self.risk_fc = nn.Linear(in_features, 1)
         self.fault_fc = nn.Linear(in_features, n_fault_classes)
-        self.condition_fc = nn.Linear(in_features, n_condition_classes)
+        self.use_condition_head = bool(use_condition_head)
+        self.condition_fc = nn.Linear(in_features, n_condition_classes) if self.use_condition_head else None
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         z = self.dropout(x)
-        return {
+        out: Dict[str, torch.Tensor] = {
             "risk": self.risk_fc(z).squeeze(-1),
             "fault": self.fault_fc(z),
-            "condition": self.condition_fc(z),
         }
+        if self.condition_fc is not None:
+            out["condition"] = self.condition_fc(z)
+        return out
 
 
 def train_one_epoch_arcface(
@@ -107,7 +111,7 @@ def train_one_epoch_arcface(
     use_amp: bool = False,
     scaler: Optional["torch.amp.GradScaler"] = None,
 ) -> Tuple[float, float]:
-    """ArcFace 训练（可选 AMP）"""
+    """ArcFace 璁?粌锛堝彲閫?AMP锛?"""
     backbone.train()
     head.train()
 
@@ -155,7 +159,7 @@ def train_one_epoch_regression(
     use_amp: bool = False,
     scaler: Optional["torch.amp.GradScaler"] = None,
 ) -> Tuple[float, float]:
-    """回归训练（HI，可选 AMP）"""
+    """鍥炲綊璁?粌锛圚I锛屽彲閫?AMP锛?"""
     backbone.train()
     head.train()
 
@@ -192,7 +196,7 @@ def train_one_epoch_regression(
         total += x.size(0)
 
     epoch_loss = running_loss / total
-    return epoch_loss, 0.0  # 回归任务没有准确率
+    return epoch_loss, 0.0  # 鍥炲綊浠诲姟娌℃湁鍑嗙‘鐜?
 
 
 def train_one_epoch_binary(
@@ -205,7 +209,7 @@ def train_one_epoch_binary(
     use_amp: bool = False,
     scaler: Optional["torch.amp.GradScaler"] = None,
 ) -> Tuple[float, float]:
-    """二分类训练（Risk，可选 AMP）"""
+    """浜屽垎绫昏?缁冿紙Risk锛屽彲閫?AMP锛?"""
     backbone.train()
     head.train()
 
@@ -283,6 +287,8 @@ def train_one_epoch_multi(
     device: torch.device,
     use_amp: bool = False,
     scaler: Optional["torch.amp.GradScaler"] = None,
+    fault_consistency_w: float = 0.0,
+    fault_agg_mode: str = "window",
 ) -> Tuple[float, Dict[str, float]]:
     backbone.train()
     head.train()
@@ -296,12 +302,45 @@ def train_one_epoch_multi(
     risk_correct = 0
     fault_correct = 0
     condition_correct = 0
+    condition_enabled_steps = 0
+
+    def reduce_loss(raw_loss: torch.Tensor, meta_batch: List[Dict[str, Any]], weight_key: str) -> torch.Tensor:
+        if not isinstance(raw_loss, torch.Tensor) or raw_loss.ndim == 0:
+            return raw_loss
+        if meta_batch:
+            weights = torch.tensor(
+                [float(m.get(weight_key, 1.0)) for m in meta_batch],
+                dtype=raw_loss.dtype,
+                device=raw_loss.device,
+            )
+            return (raw_loss * weights).mean()
+        return raw_loss.mean()
+
+    def fault_consistency_loss(logits: torch.Tensor, meta_batch: List[Dict[str, Any]]) -> torch.Tensor:
+        if fault_consistency_w <= 0.0 or logits.ndim != 2 or len(meta_batch) <= 1:
+            return logits.new_zeros(())
+        probs = torch.softmax(logits, dim=1)
+        group_to_indices: Dict[str, List[int]] = {}
+        for i, m in enumerate(meta_batch):
+            fid = str(m.get("relative_path") or m.get("sample_id", i))
+            group_to_indices.setdefault(fid, []).append(i)
+        losses: List[torch.Tensor] = []
+        for idxs in group_to_indices.values():
+            if len(idxs) < 2:
+                continue
+            idx_tensor = torch.tensor(idxs, dtype=torch.long, device=probs.device)
+            group_probs = probs.index_select(0, idx_tensor)
+            center = group_probs.mean(dim=0, keepdim=True).detach()
+            losses.append(torch.mean((group_probs - center) ** 2))
+        if not losses:
+            return logits.new_zeros(())
+        return torch.stack(losses).mean()
 
     for x, targets, meta in tqdm(dataloader, desc="Train", leave=False):
         x = x.to(device, non_blocking=True)
         y_risk = targets["risk"].to(device, non_blocking=True).float()
         y_fault = targets["fault"].to(device, non_blocking=True).long()
-        y_cond = targets["condition"].to(device, non_blocking=True).long()
+        y_cond = targets["condition"].to(device, non_blocking=True).long() if "condition" in targets else None
         bs = x.size(0)
 
         optimizer.zero_grad()
@@ -310,24 +349,40 @@ def train_one_epoch_multi(
                 feats = backbone(x)
                 out = head(feats)
                 raw_risk = loss_fns["risk"](out["risk"], y_risk)
-                if isinstance(raw_risk, torch.Tensor) and raw_risk.ndim > 0:
-                    if meta:
-                        sw = torch.tensor(
-                            [float(m.get("sample_weight", 1.0)) for m in meta],
-                            dtype=raw_risk.dtype,
-                            device=raw_risk.device,
-                        )
-                        loss_risk = (raw_risk * sw).mean()
+                loss_risk = reduce_loss(raw_risk, meta, "sample_weight")
+                if fault_agg_mode == "file_chunk":
+                    agg_fault_logits, agg_fault_targets, agg_fault_weights = aggregate_multiclass_logits_torch(
+                        logits=out["fault"],
+                        targets=y_fault,
+                        meta=meta,
+                        group_key="relative_path",
+                        weight_key="fault_subgroup_weight",
+                    )
+                    raw_fault = loss_fns["fault"](agg_fault_logits, agg_fault_targets)
+                    if agg_fault_weights is not None and raw_fault.ndim > 0:
+                        loss_fault = (raw_fault * agg_fault_weights).mean()
                     else:
-                        loss_risk = raw_risk.mean()
+                        loss_fault = raw_fault.mean() if raw_fault.ndim > 0 else raw_fault
                 else:
-                    loss_risk = raw_risk
-                loss_fault = loss_fns["fault"](out["fault"], y_fault)
-                loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                    raw_fault = loss_fns["fault"](out["fault"], y_fault)
+                    loss_fault = reduce_loss(raw_fault, meta, "fault_subgroup_weight")
+                cond_enabled = (
+                    y_cond is not None
+                    and out.get("condition") is not None
+                    and loss_fns.get("condition") is not None
+                    and float(loss_weights.get("condition", 0.0)) > 0.0
+                )
+                if cond_enabled:
+                    loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                    condition_enabled_steps += 1
+                else:
+                    loss_cond = out["fault"].new_zeros(())
+                loss_consistency = fault_consistency_loss(out["fault"], meta)
                 loss = (
                     float(loss_weights["risk"]) * loss_risk
                     + float(loss_weights["fault"]) * loss_fault
                     + float(loss_weights["condition"]) * loss_cond
+                    + float(fault_consistency_w) * loss_consistency
                 )
             scaler.scale(loss).backward()
             scaler.step(optimizer)
@@ -336,24 +391,40 @@ def train_one_epoch_multi(
             feats = backbone(x)
             out = head(feats)
             raw_risk = loss_fns["risk"](out["risk"], y_risk)
-            if isinstance(raw_risk, torch.Tensor) and raw_risk.ndim > 0:
-                if meta:
-                    sw = torch.tensor(
-                        [float(m.get("sample_weight", 1.0)) for m in meta],
-                        dtype=raw_risk.dtype,
-                        device=raw_risk.device,
-                    )
-                    loss_risk = (raw_risk * sw).mean()
+            loss_risk = reduce_loss(raw_risk, meta, "sample_weight")
+            if fault_agg_mode == "file_chunk":
+                agg_fault_logits, agg_fault_targets, agg_fault_weights = aggregate_multiclass_logits_torch(
+                    logits=out["fault"],
+                    targets=y_fault,
+                    meta=meta,
+                    group_key="relative_path",
+                    weight_key="fault_subgroup_weight",
+                )
+                raw_fault = loss_fns["fault"](agg_fault_logits, agg_fault_targets)
+                if agg_fault_weights is not None and raw_fault.ndim > 0:
+                    loss_fault = (raw_fault * agg_fault_weights).mean()
                 else:
-                    loss_risk = raw_risk.mean()
+                    loss_fault = raw_fault.mean() if raw_fault.ndim > 0 else raw_fault
             else:
-                loss_risk = raw_risk
-            loss_fault = loss_fns["fault"](out["fault"], y_fault)
-            loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                raw_fault = loss_fns["fault"](out["fault"], y_fault)
+                loss_fault = reduce_loss(raw_fault, meta, "fault_subgroup_weight")
+            cond_enabled = (
+                y_cond is not None
+                and out.get("condition") is not None
+                and loss_fns.get("condition") is not None
+                and float(loss_weights.get("condition", 0.0)) > 0.0
+            )
+            if cond_enabled:
+                loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                condition_enabled_steps += 1
+            else:
+                loss_cond = out["fault"].new_zeros(())
+            loss_consistency = fault_consistency_loss(out["fault"], meta)
             loss = (
                 float(loss_weights["risk"]) * loss_risk
                 + float(loss_weights["fault"]) * loss_fault
                 + float(loss_weights["condition"]) * loss_cond
+                + float(fault_consistency_w) * loss_consistency
             )
             loss.backward()
             optimizer.step()
@@ -368,18 +439,20 @@ def train_one_epoch_multi(
         risk_correct += int((risk_pred == y_risk.long()).sum().item())
         fault_pred = torch.argmax(out["fault"], dim=1)
         fault_correct += int((fault_pred == y_fault).sum().item())
-        cond_pred = torch.argmax(out["condition"], dim=1)
-        condition_correct += int((cond_pred == y_cond).sum().item())
+        if cond_enabled:
+            cond_pred = torch.argmax(out["condition"], dim=1)
+            condition_correct += int((cond_pred == y_cond).sum().item())
 
     if n == 0:
         return 0.0, {"risk_acc": 0.0, "fault_acc": 0.0, "condition_acc": 0.0}
     metrics = {
         "risk_acc": risk_correct / n,
         "fault_acc": fault_correct / n,
-        "condition_acc": condition_correct / n,
+        "condition_acc": (condition_correct / n) if condition_enabled_steps > 0 else 0.0,
         "loss_risk": running_risk / n,
         "loss_fault": running_fault / n,
-        "loss_condition": running_condition / n,
+        "loss_condition": (running_condition / n) if condition_enabled_steps > 0 else 0.0,
+        "condition_enabled": 1.0 if condition_enabled_steps > 0 else 0.0,
     }
     return running_total / n, metrics
 
@@ -391,7 +464,7 @@ def evaluate_arcface(
     dataloader: DataLoader,
     device: torch.device,
 ) -> Tuple[float, float]:
-    """ArcFace 评估"""
+    """ArcFace 璇勪及"""
     backbone.eval()
     head.eval()
 
@@ -426,7 +499,7 @@ def evaluate_regression(
     dataloader: DataLoader,
     device: torch.device,
 ) -> Tuple[float, float, np.ndarray, np.ndarray, List]:
-    """回归评估（HI）- 返回预测值和真实值用于绘图"""
+    """鍥炲綊璇勪及锛圚I锛? 杩斿洖棰勬祴鍊煎拰鐪熷疄鍊肩敤浜庣粯鍥?"""
     backbone.eval()
     head.eval()
 
@@ -464,7 +537,7 @@ def evaluate_regression(
     preds = np.concatenate(all_preds)
     targets = np.concatenate(all_targets)
     
-    # 计算 MAE 和 RMSE
+    # 璁＄畻 MAE 鍜?RMSE
     mae = np.mean(np.abs(preds - targets))
     rmse = np.sqrt(np.mean((preds - targets) ** 2))
     
@@ -479,7 +552,7 @@ def evaluate_binary(
     device: torch.device,
     threshold: float = 0.5,
 ) -> Tuple[float, float, np.ndarray, np.ndarray, List]:
-    """二分类评估（Risk）- 返回预测值和真实值用于计算 AUC"""
+    """浜屽垎绫昏瘎浼帮紙Risk锛? 杩斿洖棰勬祴鍊煎拰鐪熷疄鍊肩敤浜庤?绠?AUC"""
     backbone.eval()
     head.eval()
 
@@ -534,7 +607,7 @@ def evaluate_binary(
     preds = np.concatenate(all_preds)
     targets = np.concatenate(all_targets)
     
-    # 计算 AUC（需要 sklearn）
+    # 璁＄畻 AUC锛堥渶瑕?sklearn锛?
     try:
         from sklearn.metrics import roc_auc_score, average_precision_score
         auc = roc_auc_score(targets, preds)
@@ -554,6 +627,7 @@ def evaluate_multi(
     dataloader: DataLoader,
     device: torch.device,
     risk_threshold: float = 0.5,
+    fault_agg_mode: str = "window",
 ) -> Dict[str, Any]:
     backbone.eval()
     head.eval()
@@ -571,33 +645,60 @@ def evaluate_multi(
     cond_logits_all: List[np.ndarray] = []
     cond_targets_all: List[np.ndarray] = []
     meta_all: List[Dict[str, Any]] = []
+    condition_enabled_steps = 0
+
+    def reduce_loss(raw_loss: torch.Tensor, meta_batch: List[Dict[str, Any]], weight_key: str) -> torch.Tensor:
+        if not isinstance(raw_loss, torch.Tensor) or raw_loss.ndim == 0:
+            return raw_loss
+        if meta_batch:
+            weights = torch.tensor(
+                [float(m.get(weight_key, 1.0)) for m in meta_batch],
+                dtype=raw_loss.dtype,
+                device=raw_loss.device,
+            )
+            return (raw_loss * weights).mean()
+        return raw_loss.mean()
 
     with torch.no_grad():
         for x, targets, meta in tqdm(dataloader, desc="Val", leave=False):
             x = x.to(device)
             y_risk = targets["risk"].to(device).float()
             y_fault = targets["fault"].to(device).long()
-            y_cond = targets["condition"].to(device).long()
+            y_cond = targets["condition"].to(device).long() if "condition" in targets else None
             bs = x.size(0)
 
             feats = backbone(x)
             out = head(feats)
 
             raw_risk = loss_fns["risk"](out["risk"], y_risk)
-            if isinstance(raw_risk, torch.Tensor) and raw_risk.ndim > 0:
-                if meta:
-                    sw = torch.tensor(
-                        [float(m.get("sample_weight", 1.0)) for m in meta],
-                        dtype=raw_risk.dtype,
-                        device=raw_risk.device,
-                    )
-                    loss_risk = (raw_risk * sw).mean()
+            loss_risk = reduce_loss(raw_risk, meta, "sample_weight")
+            if fault_agg_mode == "file_chunk":
+                agg_fault_logits, agg_fault_targets, agg_fault_weights = aggregate_multiclass_logits_torch(
+                    logits=out["fault"],
+                    targets=y_fault,
+                    meta=meta,
+                    group_key="relative_path",
+                    weight_key="fault_subgroup_weight",
+                )
+                raw_fault = loss_fns["fault"](agg_fault_logits, agg_fault_targets)
+                if agg_fault_weights is not None and raw_fault.ndim > 0:
+                    loss_fault = (raw_fault * agg_fault_weights).mean()
                 else:
-                    loss_risk = raw_risk.mean()
+                    loss_fault = raw_fault.mean() if raw_fault.ndim > 0 else raw_fault
             else:
-                loss_risk = raw_risk
-            loss_fault = loss_fns["fault"](out["fault"], y_fault)
-            loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                raw_fault = loss_fns["fault"](out["fault"], y_fault)
+                loss_fault = reduce_loss(raw_fault, meta, "fault_subgroup_weight")
+            cond_enabled = (
+                y_cond is not None
+                and out.get("condition") is not None
+                and loss_fns.get("condition") is not None
+                and float(loss_weights.get("condition", 0.0)) > 0.0
+            )
+            if cond_enabled:
+                loss_cond = loss_fns["condition"](out["condition"], y_cond)
+                condition_enabled_steps += 1
+            else:
+                loss_cond = out["fault"].new_zeros(())
             loss = (
                 float(loss_weights["risk"]) * loss_risk
                 + float(loss_weights["fault"]) * loss_fault
@@ -614,8 +715,9 @@ def evaluate_multi(
             risk_targets_all.append(y_risk.cpu().numpy())
             fault_logits_all.append(out["fault"].cpu().numpy())
             fault_targets_all.append(y_fault.cpu().numpy())
-            cond_logits_all.append(out["condition"].cpu().numpy())
-            cond_targets_all.append(y_cond.cpu().numpy())
+            if cond_enabled:
+                cond_logits_all.append(out["condition"].cpu().numpy())
+                cond_targets_all.append(y_cond.cpu().numpy())
             meta_all.extend(list(meta))
 
     if n == 0:
@@ -631,21 +733,23 @@ def evaluate_multi(
             "condition_logits": np.zeros((0, 1), dtype=np.float32),
             "condition_targets": np.array([], dtype=np.int64),
             "meta": [],
+            "condition_enabled": False,
         }
 
     return {
         "loss": running_total / n,
         "loss_risk": running_risk / n,
         "loss_fault": running_fault / n,
-        "loss_condition": running_condition / n,
+        "loss_condition": (running_condition / n) if condition_enabled_steps > 0 else 0.0,
         "risk_probs": np.concatenate(risk_probs_all),
         "risk_targets": np.concatenate(risk_targets_all),
         "fault_logits": np.concatenate(fault_logits_all),
         "fault_targets": np.concatenate(fault_targets_all),
-        "condition_logits": np.concatenate(cond_logits_all),
-        "condition_targets": np.concatenate(cond_targets_all),
+        "condition_logits": np.concatenate(cond_logits_all) if cond_logits_all else np.zeros((0, 1), dtype=np.float32),
+        "condition_targets": np.concatenate(cond_targets_all) if cond_targets_all else np.array([], dtype=np.int64),
         "meta": meta_all,
         "risk_threshold": float(risk_threshold),
+        "condition_enabled": condition_enabled_steps > 0,
     }
 
 
@@ -686,6 +790,114 @@ def compute_binary_metrics(
         out["f1"] = 0.0
         out["normal_recall"] = 0.0
     return out
+
+
+def aggregate_multiclass_logits_torch(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    meta: Optional[List[Dict[str, Any]]],
+    group_key: str = "relative_path",
+    weight_key: Optional[str] = None,
+) -> Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]:
+    if logits.ndim != 2 or logits.size(0) == 0:
+        empty_w = None if weight_key is None else logits.new_zeros((0,))
+        return logits, targets, empty_w
+    if not meta:
+        empty_w = None if weight_key is None else logits.new_ones((logits.size(0),))
+        return logits, targets, empty_w
+
+    group_to_indices: Dict[str, List[int]] = {}
+    for i, m in enumerate(meta):
+        group_id = m.get(group_key) or m.get("sample_id", i)
+        group_to_indices.setdefault(str(group_id), []).append(i)
+
+    agg_logits: List[torch.Tensor] = []
+    agg_targets: List[torch.Tensor] = []
+    agg_weights: List[torch.Tensor] = []
+    for indices in group_to_indices.values():
+        idx_tensor = torch.tensor(indices, dtype=torch.long, device=logits.device)
+        group_logits = logits.index_select(0, idx_tensor).mean(dim=0)
+        group_targets = targets.index_select(0, idx_tensor)
+        agg_logits.append(group_logits)
+        agg_targets.append(group_targets[0])
+        if weight_key is not None:
+            values = [
+                float(meta[i].get(weight_key, 1.0))
+                for i in indices
+            ]
+            agg_weights.append(
+                torch.tensor(
+                    float(np.mean(values)),
+                    dtype=logits.dtype,
+                    device=logits.device,
+                )
+            )
+
+    out_logits = torch.stack(agg_logits, dim=0)
+    out_targets = torch.stack(agg_targets, dim=0).long()
+    out_weights = torch.stack(agg_weights, dim=0) if weight_key is not None else None
+    return out_logits, out_targets, out_weights
+
+
+def aggregate_multiclass_logits_numpy(
+    logits: np.ndarray,
+    targets: np.ndarray,
+    meta: Optional[List[Dict[str, Any]]],
+    group_key: str = "relative_path",
+) -> Tuple[np.ndarray, np.ndarray, List[str]]:
+    logits_arr = np.asarray(logits)
+    targets_arr = np.asarray(targets).reshape(-1).astype(np.int64)
+    if logits_arr.ndim == 1:
+        logits_arr = logits_arr.reshape(-1, 1)
+    n = min(int(logits_arr.shape[0]), int(targets_arr.shape[0]))
+    if n <= 0:
+        return np.zeros((0, 1), dtype=np.float32), np.array([], dtype=np.int64), []
+    logits_arr = logits_arr[:n]
+    targets_arr = targets_arr[:n]
+    if not meta:
+        return logits_arr, targets_arr, [str(i) for i in range(n)]
+
+    group_to_indices: Dict[str, List[int]] = {}
+    for i in range(n):
+        m = meta[i] if i < len(meta) else {}
+        group_id = m.get(group_key) or m.get("sample_id", i)
+        group_to_indices.setdefault(str(group_id), []).append(i)
+
+    agg_logits: List[np.ndarray] = []
+    agg_targets: List[int] = []
+    group_ids: List[str] = []
+    for group_id, indices in group_to_indices.items():
+        agg_logits.append(logits_arr[np.asarray(indices, dtype=np.int64)].mean(axis=0))
+        agg_targets.append(int(targets_arr[int(indices[0])]))
+        group_ids.append(group_id)
+    return (
+        np.asarray(agg_logits, dtype=np.float32),
+        np.asarray(agg_targets, dtype=np.int64),
+        group_ids,
+    )
+
+
+def compute_fault_metrics(
+    logits: np.ndarray,
+    targets: np.ndarray,
+    meta: Optional[List[Dict[str, Any]]],
+    fault_agg_mode: str = "window",
+) -> Dict[str, Any]:
+    if fault_agg_mode == "file_chunk":
+        agg_logits, agg_targets, group_ids = aggregate_multiclass_logits_numpy(
+            logits=logits,
+            targets=targets,
+            meta=meta,
+            group_key="relative_path",
+        )
+        metrics = compute_multiclass_metrics(agg_logits, agg_targets)
+        metrics["eval_level"] = "file"
+        metrics["n_eval_groups"] = len(group_ids)
+        return metrics
+    metrics = compute_multiclass_metrics(logits, targets)
+    metrics["eval_level"] = "window"
+    metrics["n_eval_groups"] = int(np.asarray(targets).reshape(-1).shape[0])
+    return metrics
 
 
 def compute_multiclass_metrics(
@@ -738,6 +950,8 @@ def save_multiclass_metrics_csv(
     rows: Dict[str, Any] = {
         "acc": metrics.get("acc", 0.0),
         "macro_f1": metrics.get("macro_f1", 0.0),
+        "eval_level": metrics.get("eval_level", "window"),
+        "n_eval_groups": metrics.get("n_eval_groups", 0),
         "labels": json.dumps(metrics.get("labels", []), ensure_ascii=False),
         "confusion_matrix": json.dumps(metrics.get("confusion_matrix", []), ensure_ascii=False),
     }
@@ -760,8 +974,9 @@ def build_multi_summary_metrics(
     fault_metrics: Dict[str, Any],
     condition_metrics: Dict[str, Any],
     condition_eval_mode: str,
+    condition_enabled: bool = False,
 ) -> Dict[str, Any]:
-    return {
+    out = {
         "test_loss": float(test_loss),
         "risk_auc": risk_metrics.get("auc", 0.0),
         "risk_pr_auc": risk_metrics.get("pr_auc", 0.0),
@@ -769,15 +984,23 @@ def build_multi_summary_metrics(
         "risk_normal_recall": risk_metrics.get("normal_recall", 0.0),
         "fault_acc": fault_metrics.get("acc", 0.0),
         "fault_macro_f1": fault_metrics.get("macro_f1", 0.0),
-        "condition_acc": condition_metrics.get("acc", 0.0),
-        "condition_macro_f1": condition_metrics.get("macro_f1", 0.0),
-        "condition_eval_mode": condition_eval_mode,
-        "condition_eval_supported": 1.0 if condition_eval_mode == "closed_set" else 0.0,
+        "fault_eval_level": fault_metrics.get("eval_level", "window"),
+        "fault_n_eval_groups": fault_metrics.get("n_eval_groups", 0),
     }
+    if condition_enabled:
+        out.update(
+            {
+                "condition_acc": condition_metrics.get("acc", 0.0),
+                "condition_macro_f1": condition_metrics.get("macro_f1", 0.0),
+                "condition_eval_mode": condition_eval_mode,
+                "condition_eval_supported": 1.0 if condition_eval_mode == "closed_set" else 0.0,
+            }
+        )
+    return out
 
 
 def apply_risk_direction(probs: np.ndarray, direction: str) -> np.ndarray:
-    """方向校准：normal=原分数，inverted=1-p。"""
+    """鏂瑰悜鏍″噯锛歯ormal=鍘熷垎鏁帮紝inverted=1-p銆?"""
     p = np.asarray(probs).reshape(-1).astype(np.float64)
     if str(direction).lower() in ("inverted", "inverse", "neg", "reverse", "-1"):
         return 1.0 - p
@@ -793,7 +1016,7 @@ def calibrate_risk_postprocess(
     metric: str = "balanced_acc",
 ) -> Dict[str, float]:
     """
-    在验证集联合校准 score direction + threshold。
+    鍦ㄩ獙璇侀泦鑱斿悎鏍″噯 score direction + threshold銆?
     metric: balanced_acc / f1
     """
     y = np.asarray(targets).reshape(-1).astype(np.int64)
@@ -839,7 +1062,7 @@ def calibrate_binary_threshold(
     probs: np.ndarray,
     default_threshold: float = 0.5,
 ) -> float:
-    """在验证集上按 F1 最大化选择阈值。"""
+    """鍦ㄩ獙璇侀泦涓婃寜 F1 鏈?澶у寲閫夋嫨闃堝?笺??"""
     try:
         from sklearn.metrics import precision_recall_curve
         p, r, thresholds = precision_recall_curve(targets, probs)
@@ -854,11 +1077,11 @@ def calibrate_binary_threshold(
 
 
 def plot_hi_predictions(preds: np.ndarray, targets: np.ndarray, meta: List, output_dir: str):
-    """绘制 HI 预测曲线（按 bearing 分组）"""
+    """缁樺埗 HI 棰勬祴鏇茬嚎锛堟寜 bearing 鍒嗙粍锛?"""
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
     
-    # 按 bearing_id 分组
+    # 鎸?bearing_id 鍒嗙粍
     bearing_groups = {}
     for i, m in enumerate(meta):
         bearing_id = m['bearing_id']
@@ -868,20 +1091,20 @@ def plot_hi_predictions(preds: np.ndarray, targets: np.ndarray, meta: List, outp
         bearing_groups[bearing_id]['pred'].append(preds[i])
         bearing_groups[bearing_id]['target'].append(targets[i])
     
-    # 为每个 bearing 绘图
+    # 涓烘瘡涓?bearing 缁樺浘
     for bearing_id, data in bearing_groups.items():
-        # 按 t 排序
+        # 鎸?t 鎺掑簭
         indices = np.argsort(data['t'])
         t_sorted = np.array(data['t'])[indices]
         pred_sorted = np.array(data['pred'])[indices]
         target_sorted = np.array(data['target'])[indices]
         
         plt.figure(figsize=(10, 6))
-        plt.plot(t_sorted, target_sorted, 'o-', label='真实值', alpha=0.7)
-        plt.plot(t_sorted, pred_sorted, 's-', label='预测值', alpha=0.7)
-        plt.xlabel('时间 t')
-        plt.ylabel('健康指数 HI')
-        plt.title(f'Bearing {bearing_id} - 健康指数预测')
+        plt.plot(t_sorted, target_sorted, 'o-', label='target', alpha=0.7)
+        plt.plot(t_sorted, pred_sorted, 's-', label='prediction', alpha=0.7)
+        plt.xlabel('鏃堕棿 t')
+        plt.ylabel('鍋ュ悍鎸囨暟 HI')
+        plt.title(f'Bearing {bearing_id} - 鍋ュ悍鎸囨暟棰勬祴')
         plt.legend()
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
@@ -890,11 +1113,11 @@ def plot_hi_predictions(preds: np.ndarray, targets: np.ndarray, meta: List, outp
 
 
 def plot_risk_predictions(preds: np.ndarray, targets: np.ndarray, meta: List, output_dir: str):
-    """绘制风险预测曲线（按 bearing 分组）"""
+    """缁樺埗椋庨櫓棰勬祴鏇茬嚎锛堟寜 bearing 鍒嗙粍锛?"""
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
     
-    # 按 bearing_id 分组
+    # 鎸?bearing_id 鍒嗙粍
     bearing_groups = {}
     for i, m in enumerate(meta):
         bearing_id = m['bearing_id']
@@ -904,21 +1127,21 @@ def plot_risk_predictions(preds: np.ndarray, targets: np.ndarray, meta: List, ou
         bearing_groups[bearing_id]['pred'].append(preds[i])
         bearing_groups[bearing_id]['target'].append(targets[i])
     
-    # 为每个 bearing 绘图
+    # 涓烘瘡涓?bearing 缁樺浘
     for bearing_id, data in bearing_groups.items():
-        # 按 t 排序
+        # 鎸?t 鎺掑簭
         indices = np.argsort(data['t'])
         t_sorted = np.array(data['t'])[indices]
         pred_sorted = np.array(data['pred'])[indices]
         target_sorted = np.array(data['target'])[indices]
         
         plt.figure(figsize=(10, 6))
-        plt.plot(t_sorted, target_sorted, 'o-', label='真实标签', alpha=0.7)
-        plt.plot(t_sorted, pred_sorted, 's-', label='预测概率', alpha=0.7)
-        plt.axhline(y=0.5, color='r', linestyle='--', label='阈值 0.5', alpha=0.5)
-        plt.xlabel('时间 t')
-        plt.ylabel('风险概率')
-        plt.title(f'Bearing {bearing_id} - 风险预测')
+        plt.plot(t_sorted, target_sorted, 'o-', label='鐪熷疄鏍囩?', alpha=0.7)
+        plt.plot(t_sorted, pred_sorted, 's-', label='棰勬祴姒傜巼', alpha=0.7)
+        plt.axhline(y=0.5, color='r', linestyle='--', label='闃堝??0.5', alpha=0.5)
+        plt.xlabel('鏃堕棿 t')
+        plt.ylabel('椋庨櫓姒傜巼')
+        plt.title(f'Bearing {bearing_id} - 椋庨櫓棰勬祴')
         plt.legend()
         plt.grid(True, alpha=0.3)
         plt.tight_layout()
@@ -932,7 +1155,7 @@ def dump_split_files_for_cwru(
     test_loader: DataLoader,
     split_dump_dir: str,
 ) -> None:
-    """导出切分索引与工况统计，便于复现实验。"""
+    """瀵煎嚭鍒囧垎绱㈠紩涓庡伐鍐电粺璁★紝渚夸簬澶嶇幇瀹為獙銆?"""
     output_dir = Path(split_dump_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -968,7 +1191,7 @@ def dump_split_files_for_cwru(
     (output_dir / "test_conditions.json").write_text(
         json.dumps(test_conditions, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"切分文件已导出: {output_dir}")
+    print(f"鍒囧垎鏂囦欢宸插?鍑? {output_dir}")
 
 
 def dump_split_files_for_sound_cache(
@@ -977,7 +1200,7 @@ def dump_split_files_for_sound_cache(
     test_loader: DataLoader,
     split_dump_dir: str,
 ) -> None:
-    """导出 sound_api_cache 的样本切分文件（含标签与路径），便于复现实验。"""
+    """瀵煎嚭 sound_api_cache 鐨勬牱鏈?垏鍒嗘枃浠讹紙鍚?爣绛句笌璺?緞锛夛紝渚夸簬澶嶇幇瀹為獙銆?"""
     output_dir = Path(split_dump_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1000,7 +1223,7 @@ def dump_split_files_for_sound_cache(
     _dump_samples("train", train_loader.dataset)
     _dump_samples("val", val_loader.dataset)
     _dump_samples("test", test_loader.dataset)
-    print(f"sound_api_cache 切分文件已导出: {output_dir}")
+    print(f"sound_api_cache 鍒囧垎鏂囦欢宸插?鍑? {output_dir}")
 
 
 def _safe_name(text: str) -> str:
@@ -1012,6 +1235,8 @@ def build_run_name(args: argparse.Namespace) -> str:
     parts = [ts, args.data_source, args.task]
     if args.task == "risk" and args.horizon is not None:
         parts.append(f"h{args.horizon}")
+    if args.data_source == "cwru" and getattr(args, "cwru_input_mode", "raw") != "raw":
+        parts.append(str(args.cwru_input_mode))
     if args.data_source == "sound_api_cache":
         idx_tag = "full"
         if args.index_path:
@@ -1046,6 +1271,339 @@ def get_head_checkpoint_name(task: str) -> str:
     return f"{task}_head.pth"
 
 
+def contract_warn(message: str, warnings: Optional[List[str]] = None) -> None:
+    text = str(message)
+    print(f"[CONTRACT_WARN] {text}")
+    if warnings is not None:
+        warnings.append(text)
+
+
+def collect_contract_warnings_from_loaders(
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    test_loader: DataLoader,
+) -> List[str]:
+    merged: List[str] = []
+    for loader in (train_loader, val_loader, test_loader):
+        dataset = getattr(loader, "dataset", None)
+        if dataset is None:
+            continue
+        ds_warnings = getattr(dataset, "contract_warnings", None)
+        if not isinstance(ds_warnings, list):
+            continue
+        for w in ds_warnings:
+            message = str(w).strip()
+            if not message:
+                continue
+            if message not in merged:
+                merged.append(message)
+    return merged
+
+
+def build_task_contract(
+    args: argparse.Namespace,
+    warnings: List[str],
+) -> Dict[str, Any]:
+    if args.data_source == "cwru":
+        split_mode = args.split_mode
+    elif args.data_source == "sound_api_cache":
+        split_mode = args.sound_split_mode
+    else:
+        split_mode = "default"
+    condition_aux = bool(getattr(args, "condition_aux", False)) if args.task == "multi" else False
+    if args.task == "multi":
+        multi_heads = {"risk": True, "fault": True, "condition_aux": condition_aux}
+    elif args.task == "risk":
+        multi_heads = {"risk": True, "fault": False, "condition_aux": False}
+    elif args.task in ("arcface", "cls"):
+        multi_heads = {"risk": False, "fault": True, "condition_aux": False}
+    else:
+        multi_heads = {"risk": False, "fault": False, "condition_aux": False}
+
+    label_schema = {
+        "risk_binary_definition": (
+            f"risk_binary follows risk_semantics='{args.risk_semantics}' (unified_binary => int(fault_label > 0))."
+        ),
+        "fault_label_definition": (
+            "fault_label is the fault class id (CWRU: 0=Normal,1=B,2=IR,3=OR; sound_api_cache: non-negative class id)."
+        ),
+        "condition_id_definition": (
+            "condition_id is the operating condition identifier (load/rpm or mapped condition bucket)."
+        ),
+    }
+    return {
+        "contract_version": "v1",
+        "data_source": args.data_source,
+        "task": args.task,
+        "risk_semantics": args.risk_semantics,
+        "split_mode": split_mode,
+        "test_condition_id": args.test_condition_id,
+        "val_condition_id": args.val_condition_id,
+        "cwru_input_mode": args.cwru_input_mode if args.data_source == "cwru" else None,
+        "cwru_harmonic_orders": (
+            [int(x) for x in args.cwru_harmonic_orders] if args.data_source == "cwru" else []
+        ),
+        "cwru_harmonic_bandwidth_hz": (
+            float(args.cwru_harmonic_bandwidth_hz) if args.data_source == "cwru" else None
+        ),
+        "multi_heads": multi_heads,
+        "label_schema": label_schema,
+        "warnings": list(dict.fromkeys(str(w) for w in warnings if str(w).strip())),
+    }
+
+
+def save_task_contract(task_contract_path: Path, contract: Dict[str, Any]) -> None:
+    task_contract_path.parent.mkdir(parents=True, exist_ok=True)
+    task_contract_path.write_text(
+        json.dumps(contract, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def build_model_head_signature(
+    task: str,
+    model_scale: str,
+    embedding_dim: int,
+    head_dropout: float,
+    head: nn.Module,
+    condition_aux: bool,
+) -> Dict[str, Any]:
+    task_head_name = get_head_checkpoint_name(task).replace(".pth", "")
+    head_keys = sorted(head.state_dict().keys())
+    return {
+        "model_signature": {
+            "model_scale": str(model_scale),
+            "embedding_dim": int(embedding_dim),
+            "head_dropout": float(head_dropout),
+        },
+        "head_signature": {
+            "task_head_name": task_head_name,
+            "condition_aux": bool(condition_aux),
+            "head_keys": head_keys,
+        },
+    }
+
+
+def build_checkpoint_manifest(
+    run_name: str,
+    task: str,
+    data_source: str,
+    model_scale: str,
+    embedding_dim: int,
+    head_dropout: float,
+    head: nn.Module,
+    condition_aux: bool,
+) -> Dict[str, Any]:
+    signature = build_model_head_signature(
+        task=task,
+        model_scale=model_scale,
+        embedding_dim=embedding_dim,
+        head_dropout=head_dropout,
+        head=head,
+        condition_aux=condition_aux,
+    )
+    return {
+        "manifest_version": "v1",
+        "created_at": datetime.now().isoformat(),
+        "run_name": str(run_name),
+        "task": str(task),
+        "data_source": str(data_source),
+        "model_signature": signature["model_signature"],
+        "head_signature": signature["head_signature"],
+        "contract_ref": "../outputs/task_contract.json",
+    }
+
+
+def save_checkpoint_manifest(manifest_path: Path, manifest: Dict[str, Any]) -> None:
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _safe_load_json(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    return obj
+
+
+def _check_init_manifest_compatibility(
+    init_dir: Path,
+    task: str,
+    data_source: str,
+    expected_signature: Dict[str, Any],
+    warnings: Optional[List[str]] = None,
+) -> None:
+    manifest_path = init_dir / "manifest.json"
+    if not manifest_path.exists():
+        contract_warn(
+            f"Init checkpoint manifest not found: {manifest_path}. Continue in compatibility mode.",
+            warnings,
+        )
+        return
+
+    manifest = _safe_load_json(manifest_path)
+    if manifest is None:
+        contract_warn(
+            f"Init checkpoint manifest is unreadable: {manifest_path}. Continue in compatibility mode.",
+            warnings,
+        )
+        return
+
+    mismatches: List[str] = []
+    if manifest.get("task") != task:
+        mismatches.append(f"task mismatch: init={manifest.get('task')} current={task}")
+    if manifest.get("data_source") != data_source:
+        mismatches.append(
+            f"data_source mismatch: init={manifest.get('data_source')} current={data_source}"
+        )
+
+    expected_model_sig = expected_signature.get("model_signature", {})
+    expected_head_sig = expected_signature.get("head_signature", {})
+    model_sig = manifest.get("model_signature", {}) if isinstance(manifest.get("model_signature"), dict) else {}
+    head_sig = manifest.get("head_signature", {}) if isinstance(manifest.get("head_signature"), dict) else {}
+
+    for key in ("model_scale", "embedding_dim", "head_dropout"):
+        if model_sig.get(key) != expected_model_sig.get(key):
+            mismatches.append(
+                f"model_signature.{key} mismatch: init={model_sig.get(key)} current={expected_model_sig.get(key)}"
+            )
+    for key in ("task_head_name", "condition_aux"):
+        if head_sig.get(key) != expected_head_sig.get(key):
+            mismatches.append(
+                f"head_signature.{key} mismatch: init={head_sig.get(key)} current={expected_head_sig.get(key)}"
+            )
+
+    init_head_keys = head_sig.get("head_keys", [])
+    cur_head_keys = expected_head_sig.get("head_keys", [])
+    if not isinstance(init_head_keys, list):
+        init_head_keys = []
+    if not isinstance(cur_head_keys, list):
+        cur_head_keys = []
+    if sorted(init_head_keys) != sorted(cur_head_keys):
+        mismatches.append(
+            f"head_signature.head_keys mismatch: init={len(init_head_keys)} keys, current={len(cur_head_keys)} keys"
+        )
+
+    for msg in mismatches:
+        contract_warn(
+            f"Init manifest compatibility warning ({manifest_path.name}): {msg}. Continue in compatibility mode.",
+            warnings,
+        )
+
+
+def _filter_compatible_state_dict(
+    module: nn.Module,
+    state_dict: Dict[str, torch.Tensor],
+) -> Tuple[Dict[str, torch.Tensor], List[str]]:
+    module_state = module.state_dict()
+    compatible: Dict[str, torch.Tensor] = {}
+    skipped: List[str] = []
+    for key, value in state_dict.items():
+        if key not in module_state:
+            skipped.append(key)
+            continue
+        if module_state[key].shape != value.shape:
+            skipped.append(key)
+            continue
+        compatible[key] = value
+    return compatible, skipped
+
+
+def load_init_checkpoint(
+    backbone: nn.Module,
+    head: nn.Module,
+    init_checkpoint_dir: str,
+    task: str,
+    data_source: str,
+    init_mode: str,
+    device: torch.device,
+    expected_signature: Optional[Dict[str, Any]] = None,
+    contract_warnings: Optional[List[str]] = None,
+) -> None:
+    init_dir = Path(init_checkpoint_dir)
+    init_backbone_path = init_dir / "backbone.pth"
+    init_head_path = init_dir / get_head_checkpoint_name(task)
+    if expected_signature is not None:
+        _check_init_manifest_compatibility(
+            init_dir=init_dir,
+            task=task,
+            data_source=data_source,
+            expected_signature=expected_signature,
+            warnings=contract_warnings,
+        )
+    if not init_backbone_path.exists():
+        raise FileNotFoundError(f"Init failed, missing: {init_backbone_path}")
+
+    backbone.load_state_dict(torch.load(init_backbone_path, map_location="cpu", weights_only=True))
+
+    if init_mode == "backbone_only":
+        backbone.to(device)
+        head.to(device)
+        print(f"Loaded init backbone only: {init_backbone_path}")
+        return
+
+    if not init_head_path.exists():
+        if init_mode == "strict_full":
+            raise FileNotFoundError(f"Init failed, missing: {init_head_path}")
+        backbone.to(device)
+        head.to(device)
+        print(f"Loaded init backbone only; head checkpoint missing: {init_head_path}")
+        return
+
+    init_head_state = torch.load(init_head_path, map_location="cpu", weights_only=True)
+    if init_mode == "strict_full":
+        compatible_head_state, skipped_keys = _filter_compatible_state_dict(head, init_head_state)
+        if not skipped_keys:
+            head.load_state_dict(init_head_state)
+        else:
+            missing_in_model = [key for key in skipped_keys if key not in head.state_dict()]
+            shape_mismatch = [key for key in skipped_keys if key in head.state_dict()]
+            allowed_missing = {"condition_fc.weight", "condition_fc.bias"}
+            if set(missing_in_model).issubset(allowed_missing) and not shape_mismatch:
+                incompatible = head.load_state_dict(compatible_head_state, strict=False)
+                unexpected_after_filter = [key for key in incompatible.unexpected_keys if key not in allowed_missing]
+                missing_after_filter = [key for key in incompatible.missing_keys if key not in allowed_missing]
+                if unexpected_after_filter or missing_after_filter:
+                    raise RuntimeError(
+                        "Strict init failed after filtering condition head keys: "
+                        f"unexpected={unexpected_after_filter}, missing={missing_after_filter}"
+                    )
+                print(
+                    "Loaded strict_full with condition head tensors skipped because "
+                    f"the current head disables condition_aux: {missing_in_model}"
+                )
+            else:
+                raise RuntimeError(
+                    "Strict init failed due to incompatible head tensors: "
+                    f"missing_in_model={missing_in_model}, shape_mismatch={shape_mismatch}"
+                )
+        backbone.to(device)
+        head.to(device)
+        print(f"Loaded init checkpoint dir: {init_dir}")
+        return
+
+    compatible_head_state, skipped_keys = _filter_compatible_state_dict(head, init_head_state)
+    if compatible_head_state:
+        head.load_state_dict(compatible_head_state, strict=False)
+        backbone.to(device)
+        head.to(device)
+        print(
+            f"Loaded init checkpoint dir with compatible head tensors: {init_dir} "
+            f"(loaded={len(compatible_head_state)}, skipped={len(skipped_keys)})"
+        )
+        return
+
+    backbone.to(device)
+    head.to(device)
+    print(f"Loaded init backbone only; no compatible head tensors found in: {init_head_path}")
+
+
 def save_risk_predictions_csv(
     csv_path: Path,
     preds: np.ndarray,
@@ -1077,7 +1635,7 @@ def save_risk_condition_metrics_csv(
     meta: List,
     threshold: float = 0.5,
 ) -> None:
-    """按 condition_id 导出 risk 指标，便于跨工况分析。"""
+    """鎸?condition_id 瀵煎嚭 risk 鎸囨爣锛屼究浜庤法宸ュ喌鍒嗘瀽銆?"""
     groups: Dict[str, List[int]] = {}
     for i in range(len(preds)):
         m = meta[i] if i < len(meta) else {}
@@ -1200,372 +1758,405 @@ def set_global_seed(seed: int, deterministic: bool = False) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description='训练模型')
+    parser = argparse.ArgumentParser(description='璁?粌妯″瀷')
     parser.add_argument(
         '--data_source',
         type=str,
         choices=['cwru', 'sound', 'sound_api', 'sound_api_cache'],
         default='sound_api_cache',
-        help='数据源（默认 sound_api_cache，作为 XJTU 主线训练入口）'
+        help='鏁版嵁婧愶紙榛樿? sound_api_cache锛屼綔涓?XJTU 涓荤嚎璁?粌鍏ュ彛锛?'
     )
     parser.add_argument(
         '--task',
         type=str,
         choices=['hi', 'risk', 'arcface', 'multi'],
         default='risk',
-        help='任务类型: hi (健康指数回归), risk (风险预测), arcface (分类), multi (risk+fault+condition 多头)'
+        help='浠诲姟绫诲瀷: hi (鍋ュ悍鎸囨暟鍥炲綊), risk (椋庨櫓棰勬祴), arcface (鍒嗙被), multi (risk+fault+condition 澶氬ご)'
     )
     parser.add_argument(
         '--risk_semantics',
         type=str,
         choices=['unified_binary'],
         default='unified_binary',
-        help='risk 语义定义（默认统一为 healthy/faulty 二值）'
+        help='risk 璇?箟瀹氫箟锛堥粯璁ょ粺涓?涓?healthy/faulty 浜屽?硷級'
     )
     parser.add_argument(
         '--use_condition_weight',
         action='store_true',
         default=True,
-        help='risk 任务启用工况权重（默认开启）'
+        help='risk 浠诲姟鍚?敤宸ュ喌鏉冮噸锛堥粯璁ゅ紑鍚?級'
     )
     parser.add_argument(
         '--no_condition_weight',
         action='store_true',
-        help='关闭 risk 工况权重（调试/对照实验用）'
+        help='鍏抽棴 risk 宸ュ喌鏉冮噸锛堣皟璇?瀵圭収瀹為獙鐢?級'
     )
     parser.add_argument(
         '--eval_protocol',
         type=str,
         choices=['in_domain', 'leave_one_domain_out'],
         default='leave_one_domain_out',
-        help='评估协议（默认留一域测试）'
+        help='璇勪及鍗忚?锛堥粯璁ょ暀涓?鍩熸祴璇曪級'
     )
     parser.add_argument(
         '--test_domain',
         type=str,
         choices=['cwru', 'sound_api_cache'],
         default='cwru',
-        help='leave_one_domain_out 时的目标测试域'
+        help='leave_one_domain_out 鏃剁殑鐩?爣娴嬭瘯鍩?'
     )
     parser.add_argument(
         '--semantic_check_only',
         action='store_true',
-        help='仅做语义一致性检查并输出报告，不训练'
+        help='浠呭仛璇?箟涓?鑷存?ф?鏌ュ苟杈撳嚭鎶ュ憡锛屼笉璁?粌'
     )
     parser.add_argument(
         '--batch_size',
         type=int,
         default=None,
-        help='批大小 (默认: 128 for cwru, 8 for sound/sound_api)'
+        help='鎵瑰ぇ灏?(榛樿?: 128 for cwru, 8 for sound/sound_api)'
     )
     parser.add_argument(
         '--epochs',
         type=int,
         default=30,
-        help='训练轮数'
+        help='璁?粌杞?暟'
     )
     parser.add_argument(
         '--lr',
         type=float,
         default=1e-3,
-        help='学习率'
+        help='瀛︿範鐜?'
     )
     parser.add_argument(
         '--optimizer',
         type=str,
         choices=['adam', 'adamw'],
         default='adamw',
-        help='优化器类型（默认 adamw）'
+        help='浼樺寲鍣ㄧ被鍨嬶紙榛樿? adamw锛?'
     )
     parser.add_argument(
         '--weight_decay',
         type=float,
         default=1e-4,
-        help='权重衰减系数'
+        help='鏉冮噸琛板噺绯绘暟'
     )
     parser.add_argument(
         '--scheduler',
         type=str,
         choices=['none', 'cosine', 'plateau'],
         default='cosine',
-        help='学习率调度器（默认 cosine）'
+        help='瀛︿範鐜囪皟搴﹀櫒锛堥粯璁?cosine锛?'
     )
     parser.add_argument(
         '--min_lr',
         type=float,
         default=1e-6,
-        help='调度器最小学习率'
+        help='璋冨害鍣ㄦ渶灏忓?涔犵巼'
     )
     parser.add_argument(
         '--early_stop_patience',
         type=int,
         default=10,
-        help='早停耐心轮数（<=0 关闭）'
+        help='鏃╁仠鑰愬績杞?暟锛?=0 鍏抽棴锛?'
     )
     parser.add_argument(
         '--early_stop_min_delta',
         type=float,
         default=1e-4,
-        help='早停最小提升阈值'
+        help='鏃╁仠鏈?灏忔彁鍗囬槇鍊?'
     )
     parser.add_argument(
         '--split_ratio',
         type=float,
         nargs=3,
         default=[0.7, 0.15, 0.15],
-        help='数据集划分比例 [train val test]'
+        help='鏁版嵁闆嗗垝鍒嗘瘮渚?[train val test]'
     )
     parser.add_argument(
         '--split_mode',
         type=str,
         choices=['random', 'leave_one_condition_out'],
         default='random',
-        help='CWRU 切分方式: random 或 leave_one_condition_out'
+        help='CWRU 鍒囧垎鏂瑰紡: random 鎴?leave_one_condition_out'
     )
     parser.add_argument(
         '--sound_split_mode',
         type=str,
         choices=['bearing', 'leave_one_condition_out'],
         default='bearing',
-        help='sound_api_cache 切分方式: bearing 或 leave_one_condition_out'
+        help='sound_api_cache 鍒囧垎鏂瑰紡: bearing 鎴?leave_one_condition_out'
     )
     parser.add_argument(
         '--condition_map_path',
         type=str,
         default=None,
-        help='bearing_id->condition_id 映射文件(.csv/.json)，用于 leave_one_condition_out'
+        help='bearing_id->condition_id 鏄犲皠鏂囦欢(.csv/.json)锛岀敤浜?leave_one_condition_out'
     )
     parser.add_argument(
         '--condition_policy',
         type=str,
         choices=['xjtu_3cond', 'none'],
         default='xjtu_3cond',
-        help='未提供 condition_map 时的工况推断策略'
+        help='鏈?彁渚?condition_map 鏃剁殑宸ュ喌鎺ㄦ柇绛栫暐'
     )
     parser.add_argument(
         '--base_dir',
         type=str,
         default='cwru_processed',
-        help='CWRU 处理后数据目录 (signals.npy/labels.npy)'
+        help='CWRU 澶勭悊鍚庢暟鎹?洰褰?(signals.npy/labels.npy)'
     )
     parser.add_argument(
         '--master_labels_path',
         type=str,
         default=None,
-        help='统一标签表 CSV 路径，包含 sample_id/fault_binary/condition_id'
+        help='缁熶竴鏍囩?琛?CSV 璺?緞锛屽寘鍚?sample_id/fault_binary/condition_id'
     )
     parser.add_argument(
         '--label_source_policy',
         type=str,
         default='any',
-        help='标签来源过滤策略: any/dataset_rule/alarm/manual'
+        help='鏍囩?鏉ユ簮杩囨护绛栫暐: any/dataset_rule/alarm/manual'
     )
     parser.add_argument(
         '--label_version',
         type=str,
         default='latest',
-        help='标签版本过滤，latest 表示不过滤版本'
+        help='鏍囩?鐗堟湰杩囨护锛宭atest 琛ㄧず涓嶈繃婊ょ増鏈?'
     )
     parser.add_argument(
         '--test_condition_id',
         type=str,
         default=None,
-        help='leave_one_condition_out 时指定测试工况 ID'
+        help='leave_one_condition_out 鏃舵寚瀹氭祴璇曞伐鍐?ID'
+    )
+    parser.add_argument(
+        '--val_condition_id',
+        type=str,
+        default=None,
+        help='leave_one_condition_out validate condition ID'
+    )
+    parser.add_argument(
+        '--cwru_input_mode',
+        type=str,
+        choices=['raw', 'raw_harmonic'],
+        default='raw_harmonic',
+        help='CWRU input mode: raw or raw_harmonic'
+    )
+    parser.add_argument(
+        '--cwru_harmonic_orders',
+        type=int,
+        nargs='+',
+        default=[1, 2, 3],
+        help='Harmonic orders used by raw_harmonic mode'
+    )
+    parser.add_argument(
+        '--cwru_harmonic_bandwidth_hz',
+        type=float,
+        default=5.0,
+        help='Band width around each harmonic target in Hz'
     )
     parser.add_argument(
         '--split_dump_dir',
         type=str,
         default='experiments/outputs/splits',
-        help='切分导出目录'
+        help='鍒囧垎瀵煎嚭鐩?綍'
     )
     parser.add_argument(
         '--horizon',
         type=int,
         default=None,
-        help='风险预测的时间窗口（仅用于 risk 任务）'
+        help='椋庨櫓棰勬祴鐨勬椂闂寸獥鍙ｏ紙浠呯敤浜?risk 浠诲姟锛?'
     )
     parser.add_argument(
         '--risk_threshold',
         type=float,
         default=0.5,
-        help='风险预测阈值（默认 0.5）'
+        help='椋庨櫓棰勬祴闃堝?硷紙榛樿? 0.5锛?'
     )
     parser.add_argument(
         '--calibrate_threshold',
         action='store_true',
-        help='在验证集自动校准风险阈值（F1 最优）'
+        help='鍦ㄩ獙璇侀泦鑷?姩鏍″噯椋庨櫓闃堝?硷紙F1 鏈?浼橈級'
     )
     parser.add_argument(
         '--calibrate_sign',
         action='store_true',
         default=True,
-        help='在验证集自动校准风险分数方向（normal / inverted，默认开启）'
+        help='鍦ㄩ獙璇侀泦鑷?姩鏍″噯椋庨櫓鍒嗘暟鏂瑰悜锛坣ormal / inverted锛岄粯璁ゅ紑鍚?級'
     )
     parser.add_argument(
         '--no_calibrate_sign',
         action='store_true',
-        help='关闭风险分数方向自动校准'
+        help='鍏抽棴椋庨櫓鍒嗘暟鏂瑰悜鑷?姩鏍″噯'
     )
     parser.add_argument(
         '--risk_calibration_metric',
         type=str,
         choices=['balanced_acc', 'f1'],
         default='balanced_acc',
-        help='风险后处理校准目标（默认 balanced_acc）'
+        help='椋庨櫓鍚庡?鐞嗘牎鍑嗙洰鏍囷紙榛樿? balanced_acc锛?'
     )
     parser.add_argument(
         '--risk_score_direction',
         type=str,
         choices=['auto', 'normal', 'inverted'],
         default='auto',
-        help='风险分数方向: auto(验证集自动校准) / normal / inverted'
+        help='椋庨櫓鍒嗘暟鏂瑰悜: auto(楠岃瘉闆嗚嚜鍔ㄦ牎鍑? / normal / inverted'
     )
-    # sound_api_cache 相关参数
+    # sound_api_cache 鐩稿叧鍙傛暟
     parser.add_argument(
         '--cache_dir',
         type=str,
         default='datasets/sound_api/cache_npz',
-        help='NPZ 缓存目录（仅用于 sound_api_cache）'
+        help='NPZ 缂撳瓨鐩?綍锛堜粎鐢ㄤ簬 sound_api_cache锛?'
     )
     parser.add_argument(
         '--index_path',
         type=str,
         default=None,
-        help='index.csv 路径（可选，仅用于 sound_api_cache）'
+        help='index.csv 璺?緞锛堝彲閫夛紝浠呯敤浜?sound_api_cache锛?'
     )
-    # sound_api 相关参数
+    # sound_api 鐩稿叧鍙傛暟
     parser.add_argument(
         '--audio_dir',
         type=str,
         default=None,
-        help='音频文件目录 (仅用于 sound_api 数据源)'
+        help='闊抽?鏂囦欢鐩?綍 (浠呯敤浜?sound_api 鏁版嵁婧?'
     )
     parser.add_argument(
         '--sound_data_dir',
         type=str,
-        default='声音能量曲线数据',
-        help='本地 xlsx 声音数据目录 (仅用于 sound 数据源)'
+        default='澹伴煶鑳介噺鏇茬嚎鏁版嵁',
+        help='鏈?湴 xlsx 澹伴煶鏁版嵁鐩?綍 (浠呯敤浜?sound 鏁版嵁婧?'
     )
     parser.add_argument(
         '--sound_log1p_volume',
         action='store_true',
         default=True,
-        help='sound 数据源使用 log1p(volume)+density（默认开启）'
+        help='sound 鏁版嵁婧愪娇鐢?log1p(volume)+density锛堥粯璁ゅ紑鍚?級'
     )
     parser.add_argument(
         '--no_sound_log1p_volume',
         action='store_true',
-        help='关闭 sound 数据源的 log1p(volume) 变换（对照实验）'
+        help='鍏抽棴 sound 鏁版嵁婧愮殑 log1p(volume) 鍙樻崲锛堝?鐓у疄楠岋級'
     )
     parser.add_argument(
         '--sound_metadata_path',
         type=str,
         default='cwru_processed/metadata.json',
-        help='sound 数据源标签元数据路径 (默认使用 CWRU metadata.json)'
+        help='sound 鏁版嵁婧愭爣绛惧厓鏁版嵁璺?緞 (榛樿?浣跨敤 CWRU metadata.json)'
     )
     parser.add_argument(
         '--api_cache_dir',
         type=str,
         default='sound_api_cache',
-        help='API响应缓存目录 (仅用于 sound_api 数据源)'
+        help='API鍝嶅簲缂撳瓨鐩?綍 (浠呯敤浜?sound_api 鏁版嵁婧?'
     )
     parser.add_argument(
         '--use_api_cache',
         action='store_true',
         default=True,
-        help='是否使用API缓存 (仅用于 sound_api 数据源)'
+        help='鏄?惁浣跨敤API缂撳瓨 (浠呯敤浜?sound_api 鏁版嵁婧?'
     )
     parser.add_argument(
         '--eval_only',
         action='store_true',
-        help='仅加载 checkpoint 在测试集上评估，不训练'
+        help='浠呭姞杞?checkpoint 鍦ㄦ祴璇曢泦涓婅瘎浼帮紝涓嶈?缁?'
     )
     parser.add_argument(
         '--allow_cwru_train',
         action='store_true',
-        help='允许在 CWRU 上训练（默认关闭，CWRU 仅用于评估）'
+        help='鍏佽?鍦?CWRU 涓婅?缁冿紙榛樿?鍏抽棴锛孋WRU 浠呯敤浜庤瘎浼帮級'
     )
     parser.add_argument(
         '--checkpoint_dir',
         type=str,
         default='checkpoints',
-        help='checkpoint 目录 (eval_only 时使用)'
+        help='checkpoint 鐩?綍 (eval_only 鏃朵娇鐢?'
     )
     parser.add_argument(
         '--init_checkpoint_dir',
         type=str,
         default=None,
-        help='训练前初始化权重目录（可选），包含 backbone.pth 和 <task>_head.pth'
+        help='璁?粌鍓嶅垵濮嬪寲鏉冮噸鐩?綍锛堝彲閫夛級锛屽寘鍚?backbone.pth 鍜?<task>_head.pth'
     )
     parser.add_argument(
         '--init_backbone_only',
         action='store_true',
-        help='初始化时仅加载 backbone.pth，跳过 head 权重检查和加载'
+        help='鍒濆?鍖栨椂浠呭姞杞?backbone.pth锛岃烦杩?head 鏉冮噸妫?鏌ュ拰鍔犺浇'
+    )
+    parser.add_argument(
+        '--init_mode',
+        type=str,
+        choices=['strict_full', 'backbone_only', 'full_if_compatible'],
+        default='strict_full',
+        help='Init mode when --init_checkpoint_dir is set'
     )
     parser.add_argument(
         '--freeze_backbone',
         action='store_true',
-        help='仅训练任务 head，冻结 backbone（用于目标域小步适配）'
+        help='浠呰?缁冧换鍔?head锛屽喕缁?backbone锛堢敤浜庣洰鏍囧煙灏忔?閫傞厤锛?'
     )
     parser.add_argument(
         '--device',
         type=str,
         default=None,
         metavar='cuda|cpu|xpu|dml',
-        help='运行设备: cuda(NVIDIA)/cpu/xpu(Intel IPEX)/dml(Windows 核显，推荐 pip install torch-directml)'
+        help='杩愯?璁惧?: cuda(NVIDIA)/cpu/xpu(Intel IPEX)/dml(Windows 鏍告樉锛屾帹鑽?pip install torch-directml)'
     )
     parser.add_argument(
         '--max_test_samples',
         type=int,
         default=None,
-        help='快速验证时仅用测试集前 N 个样本（eval_only 时有效）'
+        help='蹇??熼獙璇佹椂浠呯敤娴嬭瘯闆嗗墠 N 涓?牱鏈?紙eval_only 鏃舵湁鏁堬級'
     )
     parser.add_argument(
         '--fast_eval',
         action='store_true',
-        help='约 5 分钟内跑完：64 样本 + batch32，仅 eval_only 时有效'
+        help='绾?5 鍒嗛挓鍐呰窇瀹岋細64 鏍锋湰 + batch32锛屼粎 eval_only 鏃舵湁鏁?'
     )
     parser.add_argument(
         '--workers',
         type=int,
         default=0,
         metavar='N',
-        help='DataLoader 的 num_workers（多进程加载，本机 4060+12900H 可试 --workers 6）'
+        help='DataLoader 鐨?num_workers锛堝?杩涚▼鍔犺浇锛屾湰鏈?4060+12900H 鍙?瘯 --workers 6锛?'
     )
     parser.add_argument(
         '--amp',
         action='store_true',
-        help='使用混合精度 (FP16) 训练，加速并省显存（仅 CUDA）'
+        help='浣跨敤娣峰悎绮惧害 (FP16) 璁?粌锛屽姞閫熷苟鐪佹樉瀛橈紙浠?CUDA锛?'
     )
     parser.add_argument(
         '--seed',
         type=int,
         default=42,
-        help='全局随机种子（默认 42）'
+        help='鍏ㄥ眬闅忔満绉嶅瓙锛堥粯璁?42锛?'
     )
     parser.add_argument(
         '--deterministic',
         action='store_true',
-        help='启用确定性模式（更可复现，但可能略慢）'
+        help='鍚?敤纭?畾鎬фā寮忥紙鏇村彲澶嶇幇锛屼絾鍙?兘鐣ユ參锛?'
     )
     parser.add_argument(
         '--model_scale',
         type=str,
         choices=['base', 'large', 'xlarge'],
         default='base',
-        help='模型规模：base(默认) / large / xlarge(更大)'
+        help='妯″瀷瑙勬ā锛歜ase(榛樿?) / large / xlarge(鏇村ぇ)'
     )
     parser.add_argument(
         '--embedding_dim',
         type=int,
         default=None,
-        help='embedding 维度（默认: base=512, large=768, xlarge=1024）'
+        help='embedding 缁村害锛堥粯璁? base=512, large=768, xlarge=1024锛?'
     )
     parser.add_argument(
         '--head_dropout',
         type=float,
         default=0.0,
-        help='头部 dropout 比例（默认 0.0，扩容模型可用 0.1）'
+        help='澶撮儴 dropout 姣斾緥锛堥粯璁?0.0锛屾墿瀹规ā鍨嬪彲鐢?0.1锛?'
     )
     parser.add_argument(
         '--loss_w_risk',
@@ -1580,47 +2171,87 @@ def main():
         help='multi ?? fault ???????? 1.0?'
     )
     parser.add_argument(
+        '--condition_aux',
+        action='store_true',
+        help='Enable condition auxiliary head for multi-task training/eval'
+    )
+    parser.add_argument(
+        '--no_condition_aux',
+        action='store_true',
+        help='Disable condition auxiliary head for multi-task training/eval'
+    )
+    parser.add_argument(
         '--loss_w_condition',
         type=float,
         default=0.5,
         help='multi ?? condition ???????? 0.5?'
     )
     parser.add_argument(
+        '--fault_subgroup_balance',
+        action='store_true',
+        help='multi 璁?粌鏃跺? fault 澶存寜 (fault,sensor,sampling_rate,diameter) 瀛愮兢鍋氬钩琛″姞鏉?'
+    )
+    parser.add_argument(
+        '--fault_consistency_w',
+        type=float,
+        default=0.0,
+        help='multi 璁?粌鏃?fault 澶存枃浠跺唴涓?鑷存?ф崯澶辨潈閲嶏紙榛樿? 0.0 鍏抽棴锛?'
+    )
+    parser.add_argument(
+        '--fault_agg_mode',
+        type=str,
+        choices=['window', 'file_chunk'],
+        default='window',
+        help='multi 鐨?fault 澶磋?缁?璇勪及绮掑害锛歸indow 鎴?file_chunk'
+    )
+    parser.add_argument(
+        '--fault_agg_chunk_size',
+        type=int,
+        default=8,
+        help='fault_agg_mode=file_chunk 鏃讹紝姣忎釜鏂囦欢鐗囨?鍖呭惈鐨勭獥鍙ｆ暟'
+    )
+    parser.add_argument(
         '--runs_root',
         type=str,
         default='experiments/runs',
-        help='实验自动归档根目录'
+        help='瀹為獙鑷?姩褰掓。鏍圭洰褰?'
     )
     parser.add_argument(
         '--run_name',
         type=str,
         default=None,
-        help='实验归档目录名（默认自动生成）'
+        help='瀹為獙褰掓。鐩?綍鍚嶏紙榛樿?鑷?姩鐢熸垚锛?'
     )
     parser.add_argument(
         '--no_archive',
         action='store_true',
-        help='关闭自动归档（不建议）'
+        help='鍏抽棴鑷?姩褰掓。锛堜笉寤鸿?锛?'
     )
     
     args = parser.parse_args()
     if getattr(args, "no_condition_weight", False):
         args.use_condition_weight = False
+    if getattr(args, "no_condition_aux", False):
+        args.condition_aux = False
     if getattr(args, "no_calibrate_sign", False):
         args.calibrate_sign = False
     if getattr(args, "no_sound_log1p_volume", False):
         args.sound_log1p_volume = False
+    if getattr(args, "init_backbone_only", False):
+        args.init_mode = "backbone_only"
+    if args.task == "multi" and (not bool(args.condition_aux)):
+        args.loss_w_condition = 0.0
     forced_risk_direction = (
         args.risk_score_direction
         if args.task in ("risk", "multi") and args.risk_score_direction in ("normal", "inverted")
         else None
     )
 
-    # 默认策略：XJTU 主线训练，CWRU 仅评估
+    # 榛樿?绛栫暐锛歑JTU 涓荤嚎璁?粌锛孋WRU 浠呰瘎浼?
     if args.data_source == 'cwru' and (not args.allow_cwru_train) and (not args.eval_only):
         args.eval_only = True
-        print("策略提示: 当前默认将 CWRU 作为评估集，已自动启用 --eval_only。")
-        print("如需在 CWRU 上训练，请显式添加 --allow_cwru_train。")
+        print("绛栫暐鎻愮ず: 褰撳墠榛樿?灏?CWRU 浣滀负璇勪及闆嗭紝宸茶嚜鍔ㄥ惎鐢?--eval_only銆?")
+        print("濡傞渶鍦?CWRU 涓婅?缁冿紝璇锋樉寮忔坊鍔?--allow_cwru_train銆?")
 
     if args.eval_only and args.fast_eval:
         if not args.max_test_samples or args.max_test_samples > 64:
@@ -1628,12 +2259,12 @@ def main():
 
     set_global_seed(args.seed, deterministic=args.deterministic)
     
-    # 参数提示：risk 任务现使用真实 fault_label，不再强制依赖 horizon
+    # 鍙傛暟鎻愮ず锛歳isk 浠诲姟鐜颁娇鐢ㄧ湡瀹?fault_label锛屼笉鍐嶅己鍒朵緷璧?horizon
     if args.task == 'risk' and args.horizon is None:
-        print("提示: risk 任务当前使用真实标签（fault_label），未提供 --horizon 也可训练。")
+        print("鎻愮ず: risk 浠诲姟褰撳墠浣跨敤鐪熷疄鏍囩?锛坒ault_label锛夛紝鏈?彁渚?--horizon 涔熷彲璁?粌銆?")
     
-    # sound_api_cache + arcface 已支持（NPZ 中还原 fault_label 后过滤无标签样本）
-    # 根据数据源设置默认 batch_size
+    # sound_api_cache + arcface 宸叉敮鎸侊紙NPZ 涓?繕鍘?fault_label 鍚庤繃婊ゆ棤鏍囩?鏍锋湰锛?
+    # 鏍规嵁鏁版嵁婧愯?缃?粯璁?batch_size
     if args.batch_size is None:
         batch_size = 8 if args.data_source in ['sound', 'sound_api', 'sound_api_cache'] else 128
     else:
@@ -1653,29 +2284,29 @@ def main():
 
     if args.device is not None:
         if args.device not in ('cuda', 'cpu', 'xpu', 'dml'):
-            raise ValueError("--device 仅支持 cuda / cpu / xpu / dml")
+            raise ValueError("--device 浠呮敮鎸?cuda / cpu / xpu / dml")
         if args.device == 'xpu':
             try:
                 import intel_extension_for_pytorch as ipex  # noqa: F401
             except ImportError:
                 raise RuntimeError(
-                    "使用 --device xpu 需先安装: pip install intel-extension-for-pytorch"
+                    "浣跨敤 --device xpu 闇?鍏堝畨瑁? pip install intel-extension-for-pytorch"
                 )
             device = torch.device("xpu")
             if not torch.xpu.is_available():
-                raise RuntimeError("未检测到 Intel XPU，请确认已安装核显驱动与 intel-extension-for-pytorch")
+                raise RuntimeError("鏈??娴嬪埌 Intel XPU锛岃?纭??宸插畨瑁呮牳鏄鹃┍鍔ㄤ笌 intel-extension-for-pytorch")
         elif args.device == 'dml':
             try:
                 import torch_directml
                 device = torch_directml.device()
             except ImportError:
                 raise RuntimeError(
-                    "使用 --device dml 需先安装: pip install torch-directml （Windows 下用 Intel/AMD 核显加速）"
+                    "浣跨敤 --device dml 闇?鍏堝畨瑁? pip install torch-directml 锛圵indows 涓嬬敤 Intel/AMD 鏍告樉鍔犻?燂級"
                 )
         else:
             device = torch.device(args.device)
             if device.type == 'cuda' and not torch.cuda.is_available():
-                raise RuntimeError("指定了 --device cuda 但当前环境无可用 GPU")
+                raise RuntimeError("鎸囧畾浜?--device cuda 浣嗗綋鍓嶇幆澧冩棤鍙?敤 GPU")
     else:
         if torch.cuda.is_available():
             device = torch.device("cuda")
@@ -1690,24 +2321,25 @@ def main():
                 except ImportError:
                     device = torch.device("cpu")
     use_dml = (args.device == "dml")
-    print(f"使用设备: {device}")
-    print(f"数据源: {args.data_source}")
-    print(f"任务: {args.task}")
-    print(f"批大小: {batch_size}, 训练轮数: {epochs}, 学习率: {lr}")
-    print(f"模型规模: {args.model_scale}, embedding_dim: {embedding_dim}, head_dropout: {args.head_dropout}")
-    print(f"随机种子: {args.seed}, deterministic={args.deterministic}")
+    print(f"浣跨敤璁惧?: {device}")
+    print(f"鏁版嵁婧? {args.data_source}")
+    print(f"浠诲姟: {args.task}")
+    print(f"鎵瑰ぇ灏? {batch_size}, 璁?粌杞?暟: {epochs}, 瀛︿範鐜? {lr}")
+    print(f"妯″瀷瑙勬ā: {args.model_scale}, embedding_dim: {embedding_dim}, head_dropout: {args.head_dropout}")
+    print(f"闅忔満绉嶅瓙: {args.seed}, deterministic={args.deterministic}")
     if args.task == "multi" and args.data_source != "cwru":
-        raise ValueError("task=multi 当前仅支持 CWRU，请使用 --data_source cwru")
+        raise ValueError("task=multi 褰撳墠浠呮敮鎸?CWRU锛岃?浣跨敤 --data_source cwru")
     multi_condition_eval_mode = resolve_multi_condition_eval_mode(args)
     if args.task == "multi" and multi_condition_eval_mode == "open_set_auxiliary":
-        print("LOCO 下 condition 头仅作为辅助任务；主选模与主结论只看 risk/fault。")
+        print("LOCO 涓?condition 澶翠粎浣滀负杈呭姪浠诲姟锛涗富閫夋ā涓庝富缁撹?鍙?湅 risk/fault銆?")
     if args.data_source == "sound_api_cache":
-        print("运行模式: XJTU 优先主线（sound_api_cache）")
+        print("杩愯?妯″紡: XJTU 浼樺厛涓荤嚎锛坰ound_api_cache锛?")
     elif args.data_source == "cwru":
-        mode = "仅评估" if args.eval_only and not args.allow_cwru_train else "训练/评估"
-        print(f"运行模式: CWRU {mode}")
+        mode = "eval_only" if args.eval_only and not args.allow_cwru_train else "train_eval"
+        print(f"杩愯?妯″紡: CWRU {mode}")
 
-    # 自动归档目录（每次实验独立保存）
+    # 鑷?姩褰掓。鐩?綍锛堟瘡娆″疄楠岀嫭绔嬩繚瀛橈級
+    run_name = args.run_name or build_run_name(args)
     if args.no_archive:
         run_dir = Path(".")
         ckpt_out_dir = Path("checkpoints")
@@ -1725,7 +2357,6 @@ def main():
         fault_metrics_path = outputs_dir / "fault_metrics.csv"
         condition_metrics_path = outputs_dir / "condition_metrics.csv"
     else:
-        run_name = args.run_name or build_run_name(args)
         run_dir = Path(args.runs_root) / run_name
         ckpt_out_dir = run_dir / "checkpoints"
         outputs_dir = run_dir / "outputs"
@@ -1745,14 +2376,18 @@ def main():
         plots_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "outputs" / "splits").mkdir(parents=True, exist_ok=True)
         save_run_config(run_dir, args, device)
-        print(f"实验归档目录: {run_dir}")
+        print(f"瀹為獙褰掓。鐩?綍: {run_dir}")
+
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_out_dir.mkdir(parents=True, exist_ok=True)
+    task_contract_path = outputs_dir / "task_contract.json"
 
     def calibrate_risk_with_config(
         targets: np.ndarray,
         probs: np.ndarray,
         default_threshold: float,
     ) -> Dict[str, float]:
-        """按 CLI 约束进行风险后处理校准。"""
+        """鎸?CLI 绾︽潫杩涜?椋庨櫓鍚庡?鐞嗘牎鍑嗐??"""
         if forced_risk_direction in ("normal", "inverted"):
             fixed_scores = apply_risk_direction(probs, forced_risk_direction)
             cal = calibrate_risk_postprocess(
@@ -1778,10 +2413,10 @@ def main():
             metric=args.risk_calibration_metric,
         )
 
-    # 数据加载
+    # 鏁版嵁鍔犺浇
     workers = getattr(args, 'workers', 0)
     if args.data_source == 'sound':
-        print("\n加载声音能量曲线数据（从本地xlsx文件）...")
+        print("\n鍔犺浇澹伴煶鑳介噺鏇茬嚎鏁版嵁锛堜粠鏈?湴xlsx鏂囦欢锛?..")
         train_loader, val_loader, test_loader = get_sound_dataloaders(
             batch_size=batch_size,
             split_ratio=split_ratio,
@@ -1794,9 +2429,9 @@ def main():
             num_workers=workers,
         )
     elif args.data_source == 'sound_api':
-        print("\n加载声音能量曲线数据（从API获取）...")
+        print("\n鍔犺浇澹伴煶鑳介噺鏇茬嚎鏁版嵁锛堜粠API鑾峰彇锛?..")
         if args.audio_dir is None:
-            raise ValueError("使用 sound_api 数据源时必须指定 --audio_dir 参数")
+            raise ValueError("浣跨敤 sound_api 鏁版嵁婧愭椂蹇呴』鎸囧畾 --audio_dir 鍙傛暟")
         train_loader, val_loader, test_loader = get_sound_api_dataloaders(
             audio_dir=args.audio_dir,
             batch_size=batch_size,
@@ -1806,7 +2441,7 @@ def main():
             num_workers=workers,
         )
     elif args.data_source == 'sound_api_cache':
-        print("\n加载声音能量曲线数据（从NPZ缓存）...")
+        print("\n鍔犺浇澹伴煶鑳介噺鏇茬嚎鏁版嵁锛堜粠NPZ缂撳瓨锛?..")
         train_loader, val_loader, test_loader = get_sound_api_cache_dataloaders(
             batch_size=batch_size,
             split_ratio=split_ratio,
@@ -1833,7 +2468,7 @@ def main():
             split_dump_dir=split_dump_dir,
         )
     else:
-        print("\n加载 CWRU 处理后的数据...")
+        print("\n鍔犺浇 CWRU 澶勭悊鍚庣殑鏁版嵁...")
         split_dump_dir = args.split_dump_dir
         if not args.no_archive and split_dump_dir == 'experiments/outputs/splits':
             split_dump_dir = str(run_dir / "outputs" / "splits")
@@ -1844,9 +2479,16 @@ def main():
                 base_dir=args.base_dir,
                 split_mode=args.split_mode,
                 test_condition_id=args.test_condition_id,
+                val_condition_id=args.val_condition_id,
                 risk_semantics=args.risk_semantics,
                 num_workers=workers,
                 seed=args.seed,
+                fault_subgroup_balance=bool(args.fault_subgroup_balance),
+                fault_agg_mode=str(args.fault_agg_mode),
+                fault_agg_chunk_size=int(args.fault_agg_chunk_size),
+                cwru_input_mode=args.cwru_input_mode,
+                cwru_harmonic_orders=tuple(int(x) for x in args.cwru_harmonic_orders),
+                cwru_harmonic_bandwidth_hz=float(args.cwru_harmonic_bandwidth_hz),
             )
         else:
             train_loader, val_loader, test_loader = get_dataloaders(
@@ -1859,8 +2501,12 @@ def main():
                 label_version=args.label_version,
                 risk_semantics=args.risk_semantics,
                 test_condition_id=args.test_condition_id,
+                val_condition_id=args.val_condition_id,
                 num_workers=workers,
                 seed=args.seed,
+                cwru_input_mode=args.cwru_input_mode,
+                cwru_harmonic_orders=tuple(int(x) for x in args.cwru_harmonic_orders),
+                cwru_harmonic_bandwidth_hz=float(args.cwru_harmonic_bandwidth_hz),
             )
         dump_split_files_for_cwru(
             train_loader=train_loader,
@@ -1868,6 +2514,15 @@ def main():
             test_loader=test_loader,
             split_dump_dir=split_dump_dir,
         )
+
+    contract_warnings = collect_contract_warnings_from_loaders(
+        train_loader=train_loader,
+        val_loader=val_loader,
+        test_loader=test_loader,
+    )
+    task_contract = build_task_contract(args=args, warnings=contract_warnings)
+    save_task_contract(task_contract_path=task_contract_path, contract=task_contract)
+    print(f"Task/data contract saved: {task_contract_path}")
 
     if args.semantic_check_only:
         report = semantic_check_report(
@@ -1879,10 +2534,10 @@ def main():
         sem_path = outputs_dir / "semantic_check.json"
         sem_path.parent.mkdir(parents=True, exist_ok=True)
         sem_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"语义检查完成: {sem_path}")
+        print(f"璇?箟妫?鏌ュ畬鎴? {sem_path}")
         return
 
-    # 模型初始化（DirectML 对部分 1D 算子支持有限，失败则回退 CPU）
+    # 妯″瀷鍒濆?鍖栵紙DirectML 瀵归儴鍒?1D 绠楀瓙鏀?寔鏈夐檺锛屽け璐ュ垯鍥為?? CPU锛?
     backbone = build_backbone(
         in_channels=2,
         embedding_dim=embedding_dim,
@@ -1894,10 +2549,11 @@ def main():
         if use_dml:
             device = torch.device("cpu")
             backbone = backbone.to(device)
-            print("警告: DirectML 无法加载该模型，已回退到 CPU。")
+            print("璀﹀憡: DirectML 鏃犳硶鍔犺浇璇ユā鍨嬶紝宸插洖閫?鍒?CPU銆?")
         else:
             raise
 
+    condition_aux_enabled = bool(getattr(args, "condition_aux", False)) if args.task == "multi" else False
     if args.task == 'hi':
         head = RegressionHead(in_features=embedding_dim, dropout=args.head_dropout).to(device)
         criterion = nn.MSELoss()
@@ -1918,23 +2574,36 @@ def main():
         sample_ds = train_loader.dataset
         condition_vocab = getattr(sample_ds, 'condition_vocab', None) or ['unknown']
         n_condition_classes = int(len(condition_vocab))
+        condition_aux_enabled = bool(getattr(args, "condition_aux", False))
         head = MultiTaskHead(
             in_features=embedding_dim,
             n_fault_classes=4,
             n_condition_classes=n_condition_classes,
+            use_condition_head=condition_aux_enabled,
             dropout=args.head_dropout,
         ).to(device)
         pos_weight_value = estimate_pos_weight_from_loader(train_loader)
         pos_weight_tensor = torch.tensor([pos_weight_value], dtype=torch.float32, device=device)
         criterion = {
             'risk': nn.BCEWithLogitsLoss(reduction='none', pos_weight=pos_weight_tensor),
-            'fault': nn.CrossEntropyLoss(),
-            'condition': nn.CrossEntropyLoss(),
+            'fault': nn.CrossEntropyLoss(reduction='none'),
+            'condition': nn.CrossEntropyLoss() if condition_aux_enabled else None,
         }
         print(
             'multi loss weights: '
-            f"risk={args.loss_w_risk}, fault={args.loss_w_fault}, condition={args.loss_w_condition}"
+            f"risk={args.loss_w_risk}, fault={args.loss_w_fault}, "
+            f"condition={args.loss_w_condition} (enabled={condition_aux_enabled})"
         )
+        print(
+            "multi fault extras: "
+            f"agg_mode={str(args.fault_agg_mode)}, "
+            f"chunk_size={int(args.fault_agg_chunk_size)}, "
+            f"subgroup_balance={bool(args.fault_subgroup_balance)}, "
+            f"consistency_w={float(args.fault_consistency_w):.4f}"
+        )
+        if args.fault_subgroup_balance:
+            subgroup_weight_map = getattr(sample_ds, "fault_subgroup_weight_map", {}) or {}
+            print(f"multi fault subgroup groups(train-only): {len(subgroup_weight_map)}")
         print(f"multi risk pos_weight(train-only): {pos_weight_value:.4f}")
         train_fn = train_one_epoch_multi
         eval_fn = evaluate_multi
@@ -1952,34 +2621,41 @@ def main():
         train_fn = train_one_epoch_arcface
         eval_fn = evaluate_arcface
 
+    expected_init_signature = build_model_head_signature(
+        task=str(args.task),
+        model_scale=str(args.model_scale),
+        embedding_dim=int(embedding_dim),
+        head_dropout=float(args.head_dropout),
+        head=head,
+        condition_aux=bool(condition_aux_enabled),
+    )
+
     if args.init_checkpoint_dir:
-        init_dir = Path(args.init_checkpoint_dir)
-        init_backbone_path = init_dir / 'backbone.pth'
-        init_head_path = init_dir / get_head_checkpoint_name(args.task)
-        if not init_backbone_path.exists():
-            raise FileNotFoundError(f"Init failed, missing: {init_backbone_path}")
-        backbone.load_state_dict(torch.load(init_backbone_path, map_location='cpu', weights_only=True))
-        if not args.init_backbone_only:
-            if not init_head_path.exists():
-                raise FileNotFoundError(f"Init failed, missing: {init_head_path}")
-            head.load_state_dict(torch.load(init_head_path, map_location='cpu', weights_only=True))
-        backbone.to(device)
-        head.to(device)
-        if args.init_backbone_only:
-            print(f"Loaded init backbone only: {init_backbone_path}")
-        else:
-            print(f"Loaded init checkpoint dir: {init_dir}")
+        effective_init_mode = "backbone_only" if args.init_backbone_only else str(args.init_mode)
+        load_init_checkpoint(
+            backbone=backbone,
+            head=head,
+            init_checkpoint_dir=str(args.init_checkpoint_dir),
+            task=str(args.task),
+            data_source=str(args.data_source),
+            init_mode=effective_init_mode,
+            device=device,
+            expected_signature=expected_init_signature,
+            contract_warnings=contract_warnings,
+        )
+        task_contract = build_task_contract(args=args, warnings=contract_warnings)
+        save_task_contract(task_contract_path=task_contract_path, contract=task_contract)
 
     if args.freeze_backbone:
         for p in backbone.parameters():
             p.requires_grad = False
-        print("已冻结 backbone，仅训练任务 head")
+        print("宸插喕缁?backbone锛屼粎璁?粌浠诲姟 head")
 
     trainable_backbone_params = [p for p in backbone.parameters() if p.requires_grad]
     trainable_head_params = [p for p in head.parameters() if p.requires_grad]
     param_groups = trainable_backbone_params + trainable_head_params
     if len(param_groups) == 0:
-        raise RuntimeError("无可训练参数，请检查 freeze 配置")
+        raise RuntimeError("鏃犲彲璁?粌鍙傛暟锛岃?妫?鏌?freeze 閰嶇疆")
     if args.optimizer == "adamw":
         optimizer = torch.optim.AdamW(
             param_groups,
@@ -2010,15 +2686,15 @@ def main():
     os.makedirs(ckpt_out_dir, exist_ok=True)
     os.makedirs(plots_dir, exist_ok=True)
 
-    # 仅评估：加载 checkpoint，仅在测试集上评估后退出
+    # 浠呰瘎浼帮細鍔犺浇 checkpoint锛屼粎鍦ㄦ祴璇曢泦涓婅瘎浼板悗閫?鍑?
     if args.eval_only:
         ckpt_dir = Path(args.checkpoint_dir)
         backbone_path = ckpt_dir / "backbone.pth"
         head_path = ckpt_dir / get_head_checkpoint_name(args.task)
         if not backbone_path.exists() or not head_path.exists():
-            print(f"未找到 checkpoint: {backbone_path} 或 {head_path}")
+            print(f"鏈?壘鍒?checkpoint: {backbone_path} 鎴?{head_path}")
             return
-        # 先加载到 CPU 再 to(device)，兼容 dml/xpu 等
+        # 鍏堝姞杞藉埌 CPU 鍐?to(device)锛屽吋瀹?dml/xpu 绛?
         backbone.load_state_dict(torch.load(backbone_path, map_location="cpu", weights_only=True))
         head.load_state_dict(torch.load(head_path, map_location="cpu", weights_only=True))
         backbone.to(device)
@@ -2028,18 +2704,18 @@ def main():
             if th_path.exists():
                 try:
                     best_risk_threshold = float(th_path.read_text(encoding="utf-8").strip())
-                    print(f"从归档读取风险阈值: {best_risk_threshold:.4f}")
+                    print(f"浠庡綊妗ｈ?鍙栭?闄╅槇鍊? {best_risk_threshold:.4f}")
                 except ValueError:
-                    print(f"风险阈值文件解析失败，继续使用 --risk_threshold={best_risk_threshold:.4f}")
+                    print(f"椋庨櫓闃堝?兼枃浠惰В鏋愬け璐ワ紝缁х画浣跨敤 --risk_threshold={best_risk_threshold:.4f}")
             dir_path = ckpt_dir.parent / "outputs" / "risk_score_direction.txt"
             if dir_path.exists():
                 d_text = dir_path.read_text(encoding="utf-8").strip().lower()
                 if d_text in ("normal", "inverted"):
                     best_risk_direction = d_text
-                    print(f"从归档读取风险方向: {best_risk_direction}")
+                    print(f"浠庡綊妗ｈ?鍙栭?闄╂柟鍚? {best_risk_direction}")
             if forced_risk_direction in ("normal", "inverted"):
                 best_risk_direction = forced_risk_direction
-                print(f"使用固定风险方向: {best_risk_direction}")
+                print(f"浣跨敤鍥哄畾椋庨櫓鏂瑰悜: {best_risk_direction}")
             if args.calibrate_threshold or args.calibrate_sign:
                 val_loss_tmp, _, val_preds_tmp, val_targets_tmp, _, _, _ = eval_fn(
                     backbone, head, criterion, val_loader, device, threshold=best_risk_threshold
@@ -2052,10 +2728,10 @@ def main():
                 best_risk_threshold = float(cal["threshold"])
                 best_risk_direction = str(cal["direction"])
                 print(
-                    f"验证集后处理校准: direction={best_risk_direction}, "
+                    f"楠岃瘉闆嗗悗澶勭悊鏍″噯: direction={best_risk_direction}, "
                     f"threshold={best_risk_threshold:.4f}, score={cal.get('score', 0.0):.4f}"
                 )
-        # 快速验证：仅用测试集前 N 个样本，fast_eval 时用大 batch 减少迭代
+        # 蹇??熼獙璇侊細浠呯敤娴嬭瘯闆嗗墠 N 涓?牱鏈?紝fast_eval 鏃剁敤澶?batch 鍑忓皯杩?唬
         if args.task == "multi":
             th_path = ckpt_dir.parent / "outputs" / "risk_threshold.txt"
             if th_path.exists():
@@ -2111,9 +2787,9 @@ def main():
                 num_workers=getattr(args, "workers", 0),
                 collate_fn=getattr(test_loader, "collate_fn", None),
             )
-            print(f"快速验证: 仅使用测试集前 {n} 个样本, batch_size={eval_batch_size}")
+            print(f"蹇??熼獙璇? 浠呬娇鐢ㄦ祴璇曢泦鍓?{n} 涓?牱鏈? batch_size={eval_batch_size}")
         print("\n" + "=" * 80)
-        print("测试集评估 (仅测试集，无训练/验证)")
+        print("娴嬭瘯闆嗚瘎浼?(浠呮祴璇曢泦锛屾棤璁?粌/楠岃瘉)")
         print("=" * 80)
         if args.task == 'hi':
             test_loss, test_mae, test_preds, test_targets, test_meta = eval_fn(
@@ -2124,7 +2800,7 @@ def main():
             if not (getattr(args, "max_test_samples", None) and args.max_test_samples > 0):
                 plot_hi_predictions(test_preds, test_targets, test_meta, str(plots_dir))
         elif args.task == 'risk':
-            print(f"使用风险阈值: {best_risk_threshold:.4f} | 方向: {best_risk_direction}")
+            print(f"浣跨敤椋庨櫓闃堝?? {best_risk_threshold:.4f} | 鏂瑰悜: {best_risk_direction}")
             test_loss, test_acc, test_preds, test_targets, test_meta, test_auc, test_pr_auc = eval_fn(
                 backbone, head, criterion, test_loader, device, threshold=best_risk_threshold
             )
@@ -2192,12 +2868,18 @@ def main():
                 dataloader=test_loader,
                 device=device,
                 risk_threshold=best_risk_threshold,
+                fault_agg_mode=str(args.fault_agg_mode),
             )
             test_scores = apply_risk_direction(test_eval["risk_probs"], best_risk_direction)
             risk_m = compute_binary_metrics(
                 test_scores, test_eval["risk_targets"], threshold=best_risk_threshold
             )
-            fault_m = compute_multiclass_metrics(test_eval["fault_logits"], test_eval["fault_targets"])
+            fault_m = compute_fault_metrics(
+                test_eval["fault_logits"],
+                test_eval["fault_targets"],
+                test_eval.get("meta"),
+                fault_agg_mode=str(args.fault_agg_mode),
+            )
             cond_m = compute_multiclass_metrics(
                 test_eval["condition_logits"], test_eval["condition_targets"]
             )
@@ -2207,16 +2889,12 @@ def main():
                 fault_metrics=fault_m,
                 condition_metrics=cond_m,
                 condition_eval_mode=multi_condition_eval_mode,
-            )
-            cond_label = (
-                "Condition F1"
-                if multi_condition_eval_mode == "closed_set"
-                else "Condition F1(aux/open-set)"
+                condition_enabled=bool(test_eval.get("condition_enabled", False)),
             )
             print(
                 f"Test Loss: {summary['test_loss']:.4f} | "
-                f"Risk AUC: {summary['risk_auc']:.4f} | Fault F1: {summary['fault_macro_f1']:.4f} | "
-                f"{cond_label}: {summary['condition_macro_f1']:.4f}"
+                f"Risk AUC: {summary['risk_auc']:.4f} | "
+                f"Fault F1[{summary.get('fault_eval_level', 'window')}]: {summary['fault_macro_f1']:.4f}"
             )
             save_metrics_csv(overall_metrics_path, summary)
             save_metrics_csv(metrics_path, summary)
@@ -2224,7 +2902,8 @@ def main():
             risk_only["test_loss"] = float(test_eval["loss_risk"])
             save_metrics_csv(risk_metrics_path, risk_only)
             save_multiclass_metrics_csv(fault_metrics_path, fault_m)
-            save_multiclass_metrics_csv(condition_metrics_path, cond_m)
+            if bool(test_eval.get("condition_enabled", False)):
+                save_multiclass_metrics_csv(condition_metrics_path, cond_m)
             save_risk_condition_metrics_csv(
                 per_condition_metrics_path,
                 test_scores,
@@ -2241,21 +2920,24 @@ def main():
             print(f"Test Loss: {test_loss:.4f} | Test Acc: {test_acc:.4f}")
         return
 
-    # 混合精度（仅 CUDA）
+    # 娣峰悎绮惧害锛堜粎 CUDA锛?
     use_amp = getattr(args, "amp", False) and device.type == "cuda"
     scaler = torch.amp.GradScaler() if use_amp else None
     if use_amp:
-        print("使用混合精度 (AMP) 训练")
-    print(f"优化器: {args.optimizer}, weight_decay={args.weight_decay}")
-    print(f"调度器: {args.scheduler}, min_lr={args.min_lr}")
+        print("浣跨敤娣峰悎绮惧害 (AMP) 璁?粌")
+    print(f"浼樺寲鍣? {args.optimizer}, weight_decay={args.weight_decay}")
+    print(f"璋冨害鍣? {args.scheduler}, min_lr={args.min_lr}")
     if args.early_stop_patience > 0:
         print(
-            f"早停: patience={args.early_stop_patience}, min_delta={args.early_stop_min_delta}"
+            f"鏃╁仠: patience={args.early_stop_patience}, min_delta={args.early_stop_min_delta}"
         )
 
-    # 训练循环
+    # 璁?粌寰?幆
     for epoch in range(1, epochs + 1):
         print(f"\nEpoch [{epoch}/{epochs}]")
+        batch_sampler = getattr(train_loader, "batch_sampler", None)
+        if batch_sampler is not None and hasattr(batch_sampler, "set_epoch"):
+            batch_sampler.set_epoch(epoch)
 
         if args.task == "multi":
             loss_weights = {
@@ -2273,6 +2955,8 @@ def main():
                 device=device,
                 use_amp=use_amp,
                 scaler=scaler,
+                fault_consistency_w=float(args.fault_consistency_w),
+                fault_agg_mode=str(args.fault_agg_mode),
             )
         else:
             train_loss, train_metric = train_fn(
@@ -2329,6 +3013,7 @@ def main():
                 dataloader=val_loader,
                 device=device,
                 risk_threshold=best_risk_threshold,
+                fault_agg_mode=str(args.fault_agg_mode),
             )
             val_preds = val_eval["risk_probs"]
             val_targets = val_eval["risk_targets"]
@@ -2344,40 +3029,37 @@ def main():
             risk_val_metrics = compute_binary_metrics(
                 val_scores, val_targets, threshold=candidate_risk_threshold
             )
-            fault_val_metrics = compute_multiclass_metrics(
-                val_eval["fault_logits"], val_eval["fault_targets"]
+            fault_val_metrics = compute_fault_metrics(
+                val_eval["fault_logits"],
+                val_eval["fault_targets"],
+                val_eval.get("meta"),
+                fault_agg_mode=str(args.fault_agg_mode),
             )
             cond_val_metrics = compute_multiclass_metrics(
                 val_eval["condition_logits"], val_eval["condition_targets"]
             )
-            cond_label = (
-                "Val Cond F1"
-                if multi_condition_eval_mode == "closed_set"
-                else "Val Cond F1(aux/open-set)"
-            )
+            cond_enabled_eval = bool(val_eval.get("condition_enabled", False))
             print(
                 f"Train Loss: {train_loss:.4f} | "
-                f"Risk/Fault/Cond Train Acc: {train_metrics.get('risk_acc', 0.0):.4f}/"
-                f"{train_metrics.get('fault_acc', 0.0):.4f}/"
-                f"{train_metrics.get('condition_acc', 0.0):.4f} | "
+                f"Risk/Fault Train Acc: {train_metrics.get('risk_acc', 0.0):.4f}/"
+                f"{train_metrics.get('fault_acc', 0.0):.4f} | "
                 f"Val Loss: {val_eval['loss']:.4f} | "
                 f"Val Risk AUC: {risk_val_metrics.get('auc', 0.0):.4f} | "
-                f"Val Fault F1: {fault_val_metrics.get('macro_f1', 0.0):.4f} | "
-                f"{cond_label}: {cond_val_metrics.get('macro_f1', 0.0):.4f} | "
+                f"Val Fault F1[{fault_val_metrics.get('eval_level', 'window')}]: {fault_val_metrics.get('macro_f1', 0.0):.4f} | "
                 f"dir={candidate_risk_direction} th={candidate_risk_threshold:.4f}"
             )
             score_terms = [
                 float(risk_val_metrics.get("auc", 0.0)),
                 float(fault_val_metrics.get("macro_f1", 0.0)),
             ]
-            if multi_condition_eval_mode == "closed_set":
+            if cond_enabled_eval and multi_condition_eval_mode == "closed_set":
                 score_terms.append(float(cond_val_metrics.get("macro_f1", 0.0)))
             score = sum(score_terms) / max(1, len(score_terms))
             val_metric = 1.0 - score
             val_loss = float(val_eval["loss"])
             metric_name = (
                 "Composite"
-                if multi_condition_eval_mode == "closed_set"
+                if cond_enabled_eval and multi_condition_eval_mode == "closed_set"
                 else "RiskFaultComposite"
             )
         else:  # arcface
@@ -2390,7 +3072,7 @@ def main():
             )
             metric_name = "Acc"
 
-        # 保存最优模型
+        # 淇濆瓨鏈?浼樻ā鍨?
         is_best = False
         improved = False
         if args.task in ['hi', 'risk', 'multi']:
@@ -2414,6 +3096,17 @@ def main():
                 )
             torch.save(backbone.state_dict(), ckpt_out_dir / "backbone.pth")
             torch.save(head.state_dict(), ckpt_out_dir / get_head_checkpoint_name(args.task))
+            manifest = build_checkpoint_manifest(
+                run_name=run_name,
+                task=str(args.task),
+                data_source=str(args.data_source),
+                model_scale=str(args.model_scale),
+                embedding_dim=int(embedding_dim),
+                head_dropout=float(args.head_dropout),
+                head=head,
+                condition_aux=bool(condition_aux_enabled),
+            )
+            save_checkpoint_manifest(ckpt_out_dir / "manifest.json", manifest)
             if args.task in ("risk", "multi"):
                 best_display_metric = 1.0 - best_val_metric
             else:
@@ -2427,7 +3120,7 @@ def main():
                     f"{best_risk_direction}\n", encoding="utf-8"
                 )
 
-        # 学习率调度（plateau 用验证损失，其余按 epoch）
+        # 瀛︿範鐜囪皟搴︼紙plateau 鐢ㄩ獙璇佹崯澶憋紝鍏朵綑鎸?epoch锛?
         if scheduler is not None:
             if args.scheduler == "plateau":
                 scheduler.step(val_loss)
@@ -2436,18 +3129,18 @@ def main():
         current_lr = optimizer.param_groups[0]["lr"]
         print(f"  -> LR: {current_lr:.6e}")
 
-        # 早停
+        # 鏃╁仠
         if improved:
             no_improve_epochs = 0
         else:
             no_improve_epochs += 1
             if args.early_stop_patience > 0 and no_improve_epochs >= args.early_stop_patience:
                 print(
-                    f"触发早停: 连续 {no_improve_epochs} 个 epoch 无显著提升，停止训练。"
+                    f"瑙﹀彂鏃╁仠: 杩炵画 {no_improve_epochs} 涓?epoch 鏃犳樉钁楁彁鍗囷紝鍋滄?璁?粌銆?"
                 )
                 break
 
-    # 统一用最佳 checkpoint 做最终测试，避免最后一轮回退
+    # 缁熶竴鐢ㄦ渶浣?checkpoint 鍋氭渶缁堟祴璇曪紝閬垮厤鏈?鍚庝竴杞?洖閫?
     best_backbone = ckpt_out_dir / "backbone.pth"
     best_head = ckpt_out_dir / get_head_checkpoint_name(args.task)
     if best_backbone.exists() and best_head.exists():
@@ -2455,11 +3148,11 @@ def main():
         head.load_state_dict(torch.load(best_head, map_location="cpu", weights_only=True))
         backbone.to(device)
         head.to(device)
-        print("已加载最佳 checkpoint 进行最终测试。")
+        print("宸插姞杞芥渶浣?checkpoint 杩涜?鏈?缁堟祴璇曘??")
 
-    # 测试集评估
+    # 娴嬭瘯闆嗚瘎浼?
     print("\n" + "=" * 80)
-    print("测试集评估")
+    print("娴嬭瘯闆嗚瘎浼?")
     print("=" * 80)
     
     if args.task == 'hi':
@@ -2469,10 +3162,10 @@ def main():
         test_rmse = np.sqrt(np.mean((test_preds - test_targets) ** 2))
         print(f"Test Loss: {test_loss:.4f} | Test MAE: {test_mae:.4f} | Test RMSE: {test_rmse:.4f}")
         
-        # 绘图
+        # 缁樺浘
         plot_hi_predictions(test_preds, test_targets, test_meta, str(plots_dir))
         
-        # 保存指标
+        # 淇濆瓨鎸囨爣
         _metrics = {
             "test_loss": test_loss,
             "test_mae": test_mae,
@@ -2482,7 +3175,7 @@ def main():
         save_metrics_csv(overall_metrics_path, _metrics)
     
     elif args.task == 'risk':
-        print(f"最终风险阈值: {best_risk_threshold:.4f} | 方向: {best_risk_direction}")
+        print(f"鏈?缁堥?闄╅槇鍊? {best_risk_threshold:.4f} | 鏂瑰悜: {best_risk_direction}")
         test_loss, test_acc, test_preds, test_targets, test_meta, test_auc, test_pr_auc = eval_fn(
             backbone, head, criterion, test_loader, device, threshold=best_risk_threshold
         )
@@ -2493,7 +3186,7 @@ def main():
             f"Test AUC: {risk_metrics.get('auc', 0.0):.4f} | Test PR-AUC: {risk_metrics.get('pr_auc', 0.0):.4f}"
         )
         
-        # 绘图
+        # 缁樺浘
         plot_risk_predictions(test_scores, test_targets, test_meta, str(plots_dir))
         save_risk_predictions_csv(
             risk_pred_path, test_scores, test_targets, test_meta, threshold=best_risk_threshold
@@ -2506,7 +3199,7 @@ def main():
         )
         risk_metrics["test_loss"] = test_loss
         risk_score_direction_path.write_text(f"{best_risk_direction}\n", encoding="utf-8")
-        # 保存指标
+        # 淇濆瓨鎸囨爣
         save_metrics_csv(metrics_path, risk_metrics)
         save_metrics_csv(overall_metrics_path, risk_metrics)
 
@@ -2534,6 +3227,9 @@ def main():
                     risk_semantics=args.risk_semantics,
                     num_workers=workers,
                     seed=args.seed,
+                    cwru_input_mode=args.cwru_input_mode,
+                    cwru_harmonic_orders=tuple(int(x) for x in args.cwru_harmonic_orders),
+                    cwru_harmonic_bandwidth_hz=float(args.cwru_harmonic_bandwidth_hz),
                 )
                 cwru_loss, cwru_acc, cwru_preds, cwru_targets, _, _, _ = evaluate_binary(
                     backbone, head, criterion, cwru_test_loader, device, threshold=best_risk_threshold
@@ -2558,7 +3254,7 @@ def main():
                     f"NormalRecall: {cwru_metrics.get('normal_recall', 0.0):.4f}"
                 )
             except Exception as e:
-                print(f"跨域评估(CWRU)跳过: {e}")
+                print(f"璺ㄥ煙璇勪及(CWRU)璺宠繃: {e}")
 
         save_risk_domain_metrics_csv(risk_domain_metrics_path, domain_rows)
         save_risk_domain_metrics_csv(per_domain_metrics_path, domain_rows)
@@ -2577,13 +3273,17 @@ def main():
             dataloader=test_loader,
             device=device,
             risk_threshold=best_risk_threshold,
+            fault_agg_mode=str(args.fault_agg_mode),
         )
         test_scores = apply_risk_direction(test_eval["risk_probs"], best_risk_direction)
         risk_metrics = compute_binary_metrics(
             test_scores, test_eval["risk_targets"], threshold=best_risk_threshold
         )
-        fault_metrics = compute_multiclass_metrics(
-            test_eval["fault_logits"], test_eval["fault_targets"]
+        fault_metrics = compute_fault_metrics(
+            test_eval["fault_logits"],
+            test_eval["fault_targets"],
+            test_eval.get("meta"),
+            fault_agg_mode=str(args.fault_agg_mode),
         )
         condition_metrics = compute_multiclass_metrics(
             test_eval["condition_logits"], test_eval["condition_targets"]
@@ -2594,17 +3294,12 @@ def main():
             fault_metrics=fault_metrics,
             condition_metrics=condition_metrics,
             condition_eval_mode=multi_condition_eval_mode,
-        )
-        cond_label = (
-            "Condition F1"
-            if multi_condition_eval_mode == "closed_set"
-            else "Condition F1(aux/open-set)"
+            condition_enabled=bool(test_eval.get("condition_enabled", False)),
         )
         print(
             f"Test Loss: {summary_metrics['test_loss']:.4f} | "
             f"Risk AUC: {summary_metrics['risk_auc']:.4f} | "
-            f"Fault F1: {summary_metrics['fault_macro_f1']:.4f} | "
-            f"{cond_label}: {summary_metrics['condition_macro_f1']:.4f}"
+            f"Fault F1[{summary_metrics.get('fault_eval_level', 'window')}]: {summary_metrics['fault_macro_f1']:.4f}"
         )
         save_metrics_csv(metrics_path, summary_metrics)
         save_metrics_csv(overall_metrics_path, summary_metrics)
@@ -2612,7 +3307,8 @@ def main():
         risk_only_metrics["test_loss"] = float(test_eval["loss_risk"])
         save_metrics_csv(risk_metrics_path, risk_only_metrics)
         save_multiclass_metrics_csv(fault_metrics_path, fault_metrics)
-        save_multiclass_metrics_csv(condition_metrics_path, condition_metrics)
+        if bool(test_eval.get("condition_enabled", False)):
+            save_multiclass_metrics_csv(condition_metrics_path, condition_metrics)
         save_risk_condition_metrics_csv(
             per_condition_metrics_path,
             test_scores,
@@ -2636,13 +3332,13 @@ def main():
         }
         save_metrics_csv(metrics_path, _metrics)
         save_metrics_csv(overall_metrics_path, _metrics)
-        # 输出类别 id 与可读名对应
+        # 杈撳嚭绫诲埆 id 涓庡彲璇诲悕瀵瑰簲
         n_cls = getattr(head, "out_features", None)
         if n_cls is not None:
             names = [CLASS_ID_TO_NAME.get(i, str(i)) for i in range(n_cls)]
-            print(f"类别映射: {', '.join(f'{i}={names[i]}' for i in range(n_cls))}")
+            print(f"绫诲埆鏄犲皠: {', '.join(f'{i}={names[i]}' for i in range(n_cls))}")
 
-    # 归档完整性检查：确保关键产物存在
+    # 褰掓。瀹屾暣鎬ф?鏌ワ細纭?繚鍏抽敭浜х墿瀛樺湪
     if not args.no_archive:
         required_paths = [
             ckpt_out_dir / "backbone.pth",
@@ -2661,17 +3357,20 @@ def main():
         if args.task == "multi":
             required_paths.append(outputs_dir / "risk_metrics.csv")
             required_paths.append(outputs_dir / "fault_metrics.csv")
-            required_paths.append(outputs_dir / "condition_metrics.csv")
+            if bool(getattr(args, "condition_aux", False)):
+                required_paths.append(outputs_dir / "condition_metrics.csv")
             required_paths.append(outputs_dir / "per_condition_metrics.csv")
             required_paths.append(outputs_dir / "risk_score_direction.txt")
         missing = [str(p) for p in required_paths if not p.exists()]
         if missing:
-            print("警告: 归档存在缺失项:")
+            print("璀﹀憡: 褰掓。瀛樺湪缂哄け椤?")
             for m in missing:
                 print(f"  - {m}")
         else:
-            print("归档检查通过：checkpoints / plots / splits 已生成。")
+            print("褰掓。妫?鏌ラ?氳繃锛歝heckpoints / plots / splits 宸茬敓鎴愩??")
 
 
 if __name__ == "__main__":
     main()
+
+

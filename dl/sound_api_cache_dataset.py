@@ -173,6 +173,9 @@ class SoundAPICacheDataset(Dataset):
             't': t,
             'T': T,
             'condition_id': sample.get('condition_id', ''),
+            'domain_id': sample.get('domain_id', 'sound_api_cache'),
+            'risk_binary': int(y) if self.task == 'risk' else int(1 if int(fault_label) > 0 else 0),
+            'sample_weight': float(sample.get('sample_weight', 1.0)),
             'fault_label': int(fault_label) if fault_label is not None else -1,
             'npz_path': str(npz_path)
         }

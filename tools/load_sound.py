@@ -11,6 +11,13 @@ import os
 import pandas as pd
 import numpy as np
 from pathlib import Path
+import warnings
+
+warnings.filterwarnings(
+    "ignore",
+    message="Workbook contains no default style.*",
+    module="openpyxl.styles.stylesheet",
+)
 
 class SoundDataLoader:
     """声音能量曲线数据加载器 - 支持多sheet结构 (改进版)"""

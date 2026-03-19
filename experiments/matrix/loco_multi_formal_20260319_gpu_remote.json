@@ -1,0 +1,47 @@
+{
+  "script": "experiments/train.py",
+  "runs_root": "experiments/runs",
+  "run_prefix": "20260319_loco_full_e50",
+  "run_name_template": "{prefix}_{variant}_s{seed}_e{epochs}",
+  "epochs": 50,
+  "seeds": [42, 43, 44],
+  "done_relpath": "outputs/overall_metrics.csv",
+  "log_dir": "experiments/logs/matrix",
+  "common_args": [
+    "--data_source", "cwru",
+    "--task", "multi",
+    "--allow_cwru_train",
+    "--base_dir", "cwru_processed",
+    "--split_mode", "leave_one_condition_out",
+    "--test_condition_id", "load3_rpm1730",
+    "--val_condition_id", "load2_rpm1750",
+    "--batch_size", "128",
+    "--workers", "6",
+    "--device", "cuda",
+    "--amp",
+    "--init_checkpoint_dir", "checkpoints"
+  ],
+  "variants": [
+    {
+      "name": "raw_backbone",
+      "args": [
+        "--cwru_input_mode", "raw",
+        "--init_mode", "backbone_only"
+      ]
+    },
+    {
+      "name": "harm_backbone",
+      "args": [
+        "--cwru_input_mode", "raw_harmonic",
+        "--init_mode", "backbone_only"
+      ]
+    },
+    {
+      "name": "raw_strict_full",
+      "args": [
+        "--cwru_input_mode", "raw",
+        "--init_mode", "strict_full"
+      ]
+    }
+  ]
+}
