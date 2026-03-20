@@ -102,6 +102,27 @@ def _validate_manifest(manifest: Optional[Dict[str, Any]]) -> str:
     return ""
 
 
+def _validate_data_manifest(data_manifest: Optional[Dict[str, Any]]) -> str:
+    if data_manifest is None:
+        return "missing data_manifest.json"
+    required = [
+        "manifest_version",
+        "created_at",
+        "data_source",
+        "split_mode",
+        "feature_spec",
+        "train_source_hash",
+        "split_source_hash",
+        "splits",
+    ]
+    missing = [k for k in required if k not in data_manifest]
+    if missing:
+        return f"data_manifest missing keys: {','.join(missing)}"
+    if not isinstance(data_manifest.get("splits"), list):
+        return "data_manifest splits is not list"
+    return ""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Summarize matrix runs with contract health checks.")
     parser.add_argument("--runs_root", type=str, default="experiments/runs")
@@ -128,15 +149,20 @@ def main() -> None:
         cfg = _read_json(run_dir / "config.json") or {}
         metrics = _read_metrics_csv(run_dir / "outputs" / "overall_metrics.csv")
         task_contract = _read_json(run_dir / "outputs" / "task_contract.json")
+        data_manifest = _read_json(run_dir / "outputs" / "data_manifest.json")
         manifest = _read_json(run_dir / "checkpoints" / "manifest.json")
 
         warning_count, contract_error = _validate_contract(task_contract)
+        data_manifest_error = _validate_data_manifest(data_manifest)
         manifest_error = _validate_manifest(manifest)
         status = "ok"
         notes: List[str] = []
         if contract_error:
             status = "warn"
             notes.append(contract_error)
+        if data_manifest_error:
+            status = "warn"
+            notes.append(data_manifest_error)
         if manifest_error:
             status = "warn"
             notes.append(manifest_error)
@@ -156,6 +182,7 @@ def main() -> None:
                 "risk_auc": metrics.get("risk_auc", float("nan")),
                 "risk_pr_auc": metrics.get("risk_pr_auc", float("nan")),
                 "contract_present": int(task_contract is not None),
+                "data_manifest_present": int(data_manifest is not None),
                 "manifest_present": int(manifest is not None),
                 "contract_warning_count": warning_count,
                 "status": status,

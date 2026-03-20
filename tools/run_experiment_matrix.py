@@ -39,9 +39,27 @@ def _build_command(
     epochs: int,
     runs_root: str,
 ) -> List[str]:
+    format_vars = {
+        "prefix": str(run_name.split("_s")[0]) if "_s" in run_name else str(run_name),
+        "run_name": str(run_name),
+        "seed": int(seed),
+        "epochs": int(epochs),
+        "runs_root": str(runs_root),
+    }
+
+    def _fmt(items: List[str]) -> List[str]:
+        out: List[str] = []
+        for item in items:
+            text = str(item)
+            try:
+                out.append(text.format(**format_vars))
+            except Exception:
+                out.append(text)
+        return out
+
     cmd: List[str] = [python_exec, script]
-    cmd.extend(common_args)
-    cmd.extend(variant_args)
+    cmd.extend(_fmt(common_args))
+    cmd.extend(_fmt(variant_args))
     if not _has_flag(cmd, "--seed"):
         cmd.extend(["--seed", str(seed)])
     if not _has_flag(cmd, "--epochs"):

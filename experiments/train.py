@@ -16,6 +16,7 @@ import os
 import sys
 import argparse
 import csv
+import hashlib
 import json
 import random
 from datetime import datetime
@@ -1300,16 +1301,263 @@ def collect_contract_warnings_from_loaders(
     return merged
 
 
+def resolve_split_mode(args: argparse.Namespace) -> str:
+    if args.data_source == "cwru":
+        return str(args.split_mode)
+    if args.data_source == "sound_api_cache":
+        return str(args.sound_split_mode)
+    return "default"
+
+
+def resolve_runtime_metadata(args: argparse.Namespace) -> None:
+    feature_spec = str(getattr(args, "feature_spec", "auto") or "auto")
+    if feature_spec == "auto":
+        if args.data_source == "sound_api_cache":
+            feature_spec = "liegroup_v1"
+        elif args.data_source == "cwru":
+            if args.cwru_input_mode == "raw":
+                feature_spec = "raw_legacy"
+            elif args.cwru_input_mode == "raw_harmonic":
+                feature_spec = "raw_harmonic_legacy"
+            else:
+                feature_spec = "liegroup_v1"
+        else:
+            feature_spec = "raw_legacy"
+
+    run_role = str(getattr(args, "run_role", "auto") or "auto")
+    if run_role == "auto":
+        if args.task == "multi" and args.init_checkpoint_dir:
+            run_role = "stageB_transfer"
+        elif args.data_source == "sound_api_cache" and args.task in ("hi", "risk", "arcface"):
+            run_role = "stageA_pretrain"
+        else:
+            run_role = "baseline"
+
+    acceptance_gate = str(getattr(args, "acceptance_gate", "auto") or "auto")
+    if acceptance_gate == "auto":
+        if run_role == "stageA_pretrain":
+            acceptance_gate = "gate_a_product"
+        elif args.task == "multi":
+            acceptance_gate = "gate_b_diagnosis"
+        elif args.data_source == "sound_api_cache":
+            acceptance_gate = "gate_a_product"
+        else:
+            acceptance_gate = "gate_b_diagnosis"
+
+    args.feature_spec = feature_spec
+    args.run_role = run_role
+    args.acceptance_gate = acceptance_gate
+
+
+def validate_runtime_profile_args(args: argparse.Namespace) -> None:
+    if args.task == "multi" and args.data_source != "cwru":
+        raise ValueError("task=multi 当前仅支持 CWRU，请使用 --data_source cwru")
+    if args.data_source == "sound_api_cache" and args.task == "multi":
+        raise ValueError("sound_api_cache + multi 仍禁止，产品主线中它只承担 StageA 预训练/检测泛化。")
+    if args.run_role == "stageA_pretrain" and args.task == "multi":
+        raise ValueError("run_role=stageA_pretrain 禁止 task=multi。")
+    if args.run_role == "stageB_transfer":
+        if args.task != "multi":
+            raise ValueError("run_role=stageB_transfer 只允许 task=multi。")
+        if args.data_source != "cwru":
+            raise ValueError("run_role=stageB_transfer 目前只允许 CWRU 诊断集。")
+        if not args.init_checkpoint_dir:
+            raise ValueError("run_role=stageB_transfer 需要 --init_checkpoint_dir。")
+        if str(args.init_mode) != "backbone_only":
+            raise ValueError("正式 StageB transfer 只允许 --init_mode backbone_only。")
+    if args.feature_spec == "liegroup_v1":
+        if args.data_source == "cwru" and args.cwru_input_mode in ("raw", "raw_harmonic"):
+            raise ValueError(
+                "feature_spec=liegroup_v1 时，CWRU 正式 profile 禁止 raw/raw_harmonic；请改用 --cwru_input_mode as_is。"
+            )
+    elif args.feature_spec == "raw_legacy":
+        if args.data_source != "cwru" or args.cwru_input_mode != "raw":
+            raise ValueError("feature_spec=raw_legacy 只允许 CWRU + --cwru_input_mode raw。")
+    elif args.feature_spec == "raw_harmonic_legacy":
+        if args.data_source != "cwru" or args.cwru_input_mode != "raw_harmonic":
+            raise ValueError("feature_spec=raw_harmonic_legacy 只允许 CWRU + --cwru_input_mode raw_harmonic。")
+    if args.data_source == "sound_api_cache" and args.feature_spec != "liegroup_v1":
+        raise ValueError("sound_api_cache 当前仅允许 feature_spec=liegroup_v1。")
+    if args.feature_spec == "liegroup_v1" and args.task == "multi" and bool(getattr(args, "condition_aux", False)):
+        raise ValueError("正式 liegroup_v1 多头固定为 risk+fault 主头，condition_aux 必须关闭。")
+
+
+def _stable_hash_strings(items: List[str]) -> str:
+    h = hashlib.sha1()
+    for item in sorted(str(x) for x in items):
+        h.update(str(item).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def build_loader_split_summary(name: str, loader: DataLoader) -> Dict[str, Any]:
+    ds = loader.dataset
+    summary = getattr(ds, "split_summary", None)
+    if isinstance(summary, dict):
+        out = dict(summary)
+        out["split"] = str(name)
+        out["n_samples"] = int(out.get("n_samples", len(ds)))
+        return out
+
+    report: Dict[str, Any] = {"split": str(name), "n_samples": int(len(ds))}
+    if hasattr(ds, "samples"):
+        samples = list(getattr(ds, "samples"))
+        source_items = [
+            str(
+                s.get("npz_path")
+                or s.get("filepath")
+                or s.get("relative_path")
+                or s.get("bearing_id")
+                or f"{name}_sample"
+            )
+            for s in samples
+        ]
+        rb = [int(s.get("risk_binary", 1 if int(s.get("fault_label", 0)) > 0 else 0)) for s in samples]
+        cond = [str(s.get("condition_id", "unknown") or "unknown") for s in samples]
+        fl = [
+            int(s.get("fault_label"))
+            for s in samples
+            if s.get("fault_label") not in (None, "") and int(s.get("fault_label")) >= 0
+        ]
+        report["condition_id_dist"] = {str(k): int(v) for k, v in zip(*np.unique(cond, return_counts=True))}
+        report["risk_binary_dist"] = {str(k): int(v) for k, v in zip(*np.unique(rb, return_counts=True))}
+        report["fault_label_dist"] = {str(k): int(v) for k, v in zip(*np.unique(fl, return_counts=True))} if fl else {}
+        report["field_missing_counts"] = {
+            "bearing_id": int(sum(1 for s in samples if s.get("bearing_id") in (None, ""))),
+            "condition_id": int(sum(1 for s in samples if s.get("condition_id") in (None, ""))),
+            "fault_label": int(sum(1 for s in samples if s.get("fault_label") in (None, "") or int(s.get("fault_label", -1)) < 0)),
+            "risk_binary": int(sum(1 for s in samples if s.get("risk_binary") in (None, ""))),
+        }
+        report["source_hash"] = _stable_hash_strings(source_items)
+        report["source_preview"] = source_items[:5]
+        return report
+
+    idx = getattr(ds, "indices", None)
+    labels = getattr(ds, "labels", None)
+    condition_ids = getattr(ds, "condition_ids", None)
+    metadata = getattr(ds, "sample_metadata", None)
+    source_items: List[str] = []
+    if idx is not None:
+        for raw_idx in np.asarray(idx, dtype=np.int64).tolist():
+            if metadata is not None and int(raw_idx) < len(metadata):
+                meta = metadata[int(raw_idx)]
+                source_items.append(str(meta.get("relative_path") or meta.get("filepath") or f"sample_{int(raw_idx)}"))
+            else:
+                source_items.append(f"sample_{int(raw_idx)}")
+    if idx is not None and labels is not None:
+        y = np.asarray(labels)[np.asarray(idx, dtype=np.int64)]
+        report["risk_binary_dist"] = {str(k): int(v) for k, v in zip(*np.unique((y > 0).astype(np.int64), return_counts=True))}
+        report["fault_label_dist"] = {str(k): int(v) for k, v in zip(*np.unique(y.astype(np.int64), return_counts=True))}
+    if idx is not None and condition_ids is not None:
+        c = np.array(condition_ids, dtype=object)[np.asarray(idx, dtype=np.int64)]
+        report["condition_id_dist"] = {str(k): int(v) for k, v in zip(*np.unique(c, return_counts=True))}
+        report["field_missing_counts"] = {
+            "condition_id": int(sum(1 for x in c.tolist() if x in (None, ""))),
+            "fault_label": 0,
+            "risk_binary": 0,
+        }
+    else:
+        report["field_missing_counts"] = {"condition_id": 0, "fault_label": 0, "risk_binary": 0}
+    report["source_hash"] = _stable_hash_strings(source_items)
+    report["source_preview"] = source_items[:5]
+    return report
+
+
+def sync_resolved_condition_ids_from_loaders(
+    args: argparse.Namespace,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    test_loader: DataLoader,
+) -> None:
+    datasets = [getattr(loader, "dataset", None) for loader in (train_loader, val_loader, test_loader)]
+    resolved_test = next(
+        (
+            getattr(ds, "resolved_test_condition_id")
+            for ds in datasets
+            if ds is not None and getattr(ds, "resolved_test_condition_id", None) not in (None, "")
+        ),
+        None,
+    )
+    resolved_val = next(
+        (
+            getattr(ds, "resolved_val_condition_id")
+            for ds in datasets
+            if ds is not None and getattr(ds, "resolved_val_condition_id", None) not in (None, "")
+        ),
+        None,
+    )
+    if resolved_test not in (None, ""):
+        args.test_condition_id = str(resolved_test)
+    if resolved_val not in (None, ""):
+        args.val_condition_id = str(resolved_val)
+
+
+def validate_loaded_data_profile(
+    args: argparse.Namespace,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    test_loader: DataLoader,
+) -> None:
+    summaries = [
+        build_loader_split_summary("train", train_loader),
+        build_loader_split_summary("val", val_loader),
+        build_loader_split_summary("test", test_loader),
+    ]
+    if args.run_role == "stageB_transfer" or args.acceptance_gate in ("gate_b_diagnosis", "dual_gate"):
+        for summary in summaries:
+            missing_fault = int(summary.get("field_missing_counts", {}).get("fault_label", 0) or 0)
+            if missing_fault > 0:
+                raise ValueError(
+                    f"Gate B requires explicit fault labels, but split={summary.get('split')} is missing "
+                    f"fault_label in {missing_fault} samples."
+                )
+
+
+def build_data_manifest(
+    args: argparse.Namespace,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    test_loader: DataLoader,
+) -> Dict[str, Any]:
+    split_summaries = [
+        build_loader_split_summary("train", train_loader),
+        build_loader_split_summary("val", val_loader),
+        build_loader_split_summary("test", test_loader),
+    ]
+    split_hashes = [str(s.get("source_hash", "")) for s in split_summaries]
+    return {
+        "manifest_version": "v1",
+        "created_at": datetime.now().isoformat(),
+        "data_source": args.data_source,
+        "base_dir": args.base_dir if args.data_source == "cwru" else None,
+        "cache_dir": args.cache_dir if args.data_source == "sound_api_cache" else None,
+        "index_path": args.index_path if args.data_source == "sound_api_cache" else None,
+        "condition_policy": args.condition_policy if args.data_source == "sound_api_cache" else None,
+        "split_mode": resolve_split_mode(args),
+        "test_condition_id": args.test_condition_id,
+        "val_condition_id": args.val_condition_id,
+        "feature_spec": args.feature_spec,
+        "run_role": args.run_role,
+        "acceptance_gate": args.acceptance_gate,
+        "train_source_hash": split_summaries[0].get("source_hash", ""),
+        "split_source_hash": _stable_hash_strings(split_hashes),
+        "splits": split_summaries,
+    }
+
+
+def save_data_manifest(data_manifest_path: Path, manifest: Dict[str, Any]) -> None:
+    data_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    data_manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def build_task_contract(
     args: argparse.Namespace,
     warnings: List[str],
 ) -> Dict[str, Any]:
-    if args.data_source == "cwru":
-        split_mode = args.split_mode
-    elif args.data_source == "sound_api_cache":
-        split_mode = args.sound_split_mode
-    else:
-        split_mode = "default"
+    split_mode = resolve_split_mode(args)
     condition_aux = bool(getattr(args, "condition_aux", False)) if args.task == "multi" else False
     if args.task == "multi":
         multi_heads = {"risk": True, "fault": True, "condition_aux": condition_aux}
@@ -1335,6 +1583,9 @@ def build_task_contract(
         "contract_version": "v1",
         "data_source": args.data_source,
         "task": args.task,
+        "run_role": args.run_role,
+        "feature_spec": args.feature_spec,
+        "acceptance_gate": args.acceptance_gate,
         "risk_semantics": args.risk_semantics,
         "split_mode": split_mode,
         "test_condition_id": args.test_condition_id,
@@ -1710,38 +1961,12 @@ def semantic_check_report(
     val_loader: DataLoader,
     test_loader: DataLoader,
 ) -> Dict:
-    def _summarize_loader(name: str, loader: DataLoader) -> Dict:
-        ds = loader.dataset
-        report = {"split": name, "n_samples": len(ds)}
-        if hasattr(ds, "samples"):
-            samples = list(getattr(ds, "samples"))
-            rb = [int(s.get("risk_binary", 1 if int(s.get("fault_label", 0)) > 0 else 0)) for s in samples]
-            cond = [str(s.get("condition_id", "unknown") or "unknown") for s in samples]
-            sw = [float(s.get("sample_weight", 1.0)) for s in samples]
-            report["risk_binary_dist"] = {str(k): int(v) for k, v in zip(*np.unique(rb, return_counts=True))}
-            report["condition_id_dist"] = {str(k): int(v) for k, v in zip(*np.unique(cond, return_counts=True))}
-            report["sample_weight_min"] = float(np.min(sw)) if len(sw) else 0.0
-            report["sample_weight_max"] = float(np.max(sw)) if len(sw) else 0.0
-        else:
-            idx = getattr(ds, "indices", None)
-            labels = getattr(ds, "labels", None)
-            condition_ids = getattr(ds, "condition_ids", None)
-            if idx is not None and labels is not None:
-                y = labels[idx]
-                report["risk_binary_dist"] = {str(k): int(v) for k, v in zip(*np.unique((y > 0).astype(np.int64), return_counts=True))}
-            if idx is not None and condition_ids is not None:
-                c = np.array(condition_ids, dtype=object)[idx]
-                report["condition_id_dist"] = {str(k): int(v) for k, v in zip(*np.unique(c, return_counts=True))}
-            report["sample_weight_min"] = 1.0
-            report["sample_weight_max"] = 1.0
-        return report
-
     return {
         "data_source": data_source,
         "splits": [
-            _summarize_loader("train", train_loader),
-            _summarize_loader("val", val_loader),
-            _summarize_loader("test", test_loader),
+            build_loader_split_summary("train", train_loader),
+            build_loader_split_summary("val", val_loader),
+            build_loader_split_summary("test", test_loader),
         ],
     }
 
@@ -1779,6 +2004,27 @@ def main():
         choices=['unified_binary'],
         default='unified_binary',
         help='risk 璇?箟瀹氫箟锛堥粯璁ょ粺涓?涓?healthy/faulty 浜屽?硷級'
+    )
+    parser.add_argument(
+        '--run_role',
+        type=str,
+        choices=['auto', 'stageA_pretrain', 'stageB_transfer', 'baseline'],
+        default='auto',
+        help='Run role metadata for product mainline tracking'
+    )
+    parser.add_argument(
+        '--feature_spec',
+        type=str,
+        choices=['auto', 'liegroup_v1', 'raw_legacy', 'raw_harmonic_legacy'],
+        default='auto',
+        help='Feature-line contract stored in config/task_contract'
+    )
+    parser.add_argument(
+        '--acceptance_gate',
+        type=str,
+        choices=['auto', 'gate_a_product', 'gate_b_diagnosis', 'dual_gate'],
+        default='auto',
+        help='Acceptance gate metadata used by promotion/reporting'
     )
     parser.add_argument(
         '--use_condition_weight',
@@ -1939,9 +2185,9 @@ def main():
     parser.add_argument(
         '--cwru_input_mode',
         type=str,
-        choices=['raw', 'raw_harmonic'],
+        choices=['raw', 'raw_harmonic', 'as_is'],
         default='raw_harmonic',
-        help='CWRU input mode: raw or raw_harmonic'
+        help='CWRU input mode: raw / raw_harmonic / as_is'
     )
     parser.add_argument(
         '--cwru_harmonic_orders',
@@ -2241,6 +2487,7 @@ def main():
         args.init_mode = "backbone_only"
     if args.task == "multi" and (not bool(args.condition_aux)):
         args.loss_w_condition = 0.0
+    resolve_runtime_metadata(args)
     forced_risk_direction = (
         args.risk_score_direction
         if args.task in ("risk", "multi") and args.risk_score_direction in ("normal", "inverted")
@@ -2256,6 +2503,8 @@ def main():
     if args.eval_only and args.fast_eval:
         if not args.max_test_samples or args.max_test_samples > 64:
             args.max_test_samples = 64
+
+    validate_runtime_profile_args(args)
 
     set_global_seed(args.seed, deterministic=args.deterministic)
     
@@ -2329,6 +2578,10 @@ def main():
     print(f"闅忔満绉嶅瓙: {args.seed}, deterministic={args.deterministic}")
     if args.task == "multi" and args.data_source != "cwru":
         raise ValueError("task=multi 褰撳墠浠呮敮鎸?CWRU锛岃?浣跨敤 --data_source cwru")
+    print(
+        f"product metadata: run_role={args.run_role}, "
+        f"feature_spec={args.feature_spec}, acceptance_gate={args.acceptance_gate}"
+    )
     multi_condition_eval_mode = resolve_multi_condition_eval_mode(args)
     if args.task == "multi" and multi_condition_eval_mode == "open_set_auxiliary":
         print("LOCO 涓?condition 澶翠粎浣滀负杈呭姪浠诲姟锛涗富閫夋ā涓庝富缁撹?鍙?湅 risk/fault銆?")
@@ -2381,6 +2634,7 @@ def main():
     outputs_dir.mkdir(parents=True, exist_ok=True)
     ckpt_out_dir.mkdir(parents=True, exist_ok=True)
     task_contract_path = outputs_dir / "task_contract.json"
+    data_manifest_path = outputs_dir / "data_manifest.json"
 
     def calibrate_risk_with_config(
         targets: np.ndarray,
@@ -2451,6 +2705,7 @@ def main():
             condition_map_path=args.condition_map_path,
             condition_policy=args.condition_policy,
             test_condition_id=args.test_condition_id,
+            val_condition_id=args.val_condition_id,
             task=args.task,
             risk_semantics=args.risk_semantics,
             use_condition_weight=args.use_condition_weight,
@@ -2515,13 +2770,36 @@ def main():
             split_dump_dir=split_dump_dir,
         )
 
+    sync_resolved_condition_ids_from_loaders(
+        args=args,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        test_loader=test_loader,
+    )
+    validate_loaded_data_profile(
+        args=args,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        test_loader=test_loader,
+    )
+    if not args.no_archive:
+        save_run_config(run_dir, args, device)
+
     contract_warnings = collect_contract_warnings_from_loaders(
         train_loader=train_loader,
         val_loader=val_loader,
         test_loader=test_loader,
     )
+    data_manifest = build_data_manifest(
+        args=args,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        test_loader=test_loader,
+    )
+    save_data_manifest(data_manifest_path=data_manifest_path, manifest=data_manifest)
     task_contract = build_task_contract(args=args, warnings=contract_warnings)
     save_task_contract(task_contract_path=task_contract_path, contract=task_contract)
+    print(f"Data manifest saved: {data_manifest_path}")
     print(f"Task/data contract saved: {task_contract_path}")
 
     if args.semantic_check_only:

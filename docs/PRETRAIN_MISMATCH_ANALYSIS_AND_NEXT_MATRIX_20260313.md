@@ -184,3 +184,26 @@ to the training mainline:
 Canonical schema and compatibility behavior are documented in:
 
 - [TASK_AND_CHECKPOINT_CONTRACT_V1.md](/D:/guzhangjiance/docs/TASK_AND_CHECKPOINT_CONTRACT_V1.md)
+
+## Product Mainline Reset (2026-03-20)
+
+The project mainline has now been explicitly reset to:
+
+- StageA: `sound_api_cache` pretraining only
+- StageB: `CWRU` diagnosis transfer only
+- formal feature input: `liegroup_v1`
+- formal model shape: `single backbone + dual heads (risk + fault)`
+
+This means:
+
+- `XJTU / sound_api_cache` is treated as the upstream representation and product-domain
+  source, not as the current formal multi-head diagnosis battleground
+- `sound_api_cache + multi` remains disabled on purpose
+- formal StageB transfer is restricted to `backbone_only`
+- formal promotion is no longer based on one dataset alone, but on a dual-gate view:
+  - Gate A: product-domain detection/generalization
+  - Gate B: clean-label diagnosis quality
+
+Canonical product-line definition is documented in:
+
+- [PRODUCT_MAINLINE_V1.md](/D:/guzhangjiance/docs/PRODUCT_MAINLINE_V1.md)

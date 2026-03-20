@@ -1,0 +1,50 @@
+{
+  "script": "experiments/train.py",
+  "runs_root": "experiments/runs",
+  "run_prefix": "20260320_product_stageB_e50",
+  "run_name_template": "{prefix}_{variant}_s{seed}_e{epochs}",
+  "epochs": 50,
+  "seeds": [42, 43, 44],
+  "done_relpath": "outputs/overall_metrics.csv",
+  "log_dir": "experiments/logs/matrix",
+  "common_args": [
+    "--data_source", "cwru",
+    "--task", "multi",
+    "--allow_cwru_train",
+    "--base_dir", "datasets/cwru/cwru_processed",
+    "--split_mode", "leave_one_condition_out",
+    "--test_condition_id", "load3_rpm1730",
+    "--val_condition_id", "load2_rpm1750",
+    "--batch_size", "128",
+    "--workers", "6",
+    "--device", "cuda",
+    "--amp",
+    "--feature_spec", "liegroup_v1",
+    "--cwru_input_mode", "as_is",
+    "--acceptance_gate", "gate_b_diagnosis"
+  ],
+  "variants": [
+    {
+      "name": "scratch",
+      "args": [
+        "--run_role", "baseline"
+      ]
+    },
+    {
+      "name": "xjtu_hi_backbone_only",
+      "args": [
+        "--run_role", "stageB_transfer",
+        "--init_mode", "backbone_only",
+        "--init_checkpoint_dir", "experiments/runs/20260320_product_stageA_e60_xjtu_hi_s{seed}_e60/checkpoints"
+      ]
+    },
+    {
+      "name": "xjtu_risk_backbone_only",
+      "args": [
+        "--run_role", "stageB_transfer",
+        "--init_mode", "backbone_only",
+        "--init_checkpoint_dir", "experiments/runs/20260320_product_stageA_e60_xjtu_risk_s{seed}_e60/checkpoints"
+      ]
+    }
+  ]
+}

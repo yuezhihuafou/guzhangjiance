@@ -261,6 +261,131 @@ def _attach_contract_warnings(datasets: List[Dataset], warnings: List[str]) -> N
         setattr(dataset, "contract_warnings", deduped)
 
 
+def _stable_hash_strings(items: List[str]) -> str:
+    h = hashlib.sha1()
+    for item in sorted(str(x) for x in items):
+        h.update(str(item).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+
+def _counts_from_values(values: List[Any]) -> Dict[str, int]:
+    if len(values) == 0:
+        return {}
+    uniq, counts = np.unique(np.asarray(values, dtype=object), return_counts=True)
+    return {str(k): int(v) for k, v in zip(uniq.tolist(), counts.tolist())}
+
+
+def _sample_missing_count(sample: Dict[str, Any], field: str) -> int:
+    value = sample.get(field)
+    if field == "fault_label":
+        if _is_missing_contract_value(value):
+            return 1
+        try:
+            return 1 if int(value) < 0 else 0
+        except Exception:
+            return 1
+    if field == "risk_binary":
+        if _is_missing_contract_value(value):
+            return 1
+        try:
+            return 0 if int(value) in (0, 1) else 1
+        except Exception:
+            return 1
+    return 1 if _is_missing_contract_value(value) else 0
+
+
+def _build_sound_split_summary(split_name: str, samples: List[Dict[str, Any]]) -> Dict[str, Any]:
+    source_items = [
+        str(
+            s.get("npz_path")
+            or s.get("filepath")
+            or s.get("relative_path")
+            or s.get("bearing_id")
+            or f"{split_name}_sample"
+        )
+        for s in samples
+    ]
+    condition_ids = [
+        str(s.get("condition_id", "unknown") or "unknown")
+        for s in samples
+        if not _is_missing_contract_value(s.get("condition_id"))
+    ]
+    bearing_ids = [
+        str(s.get("bearing_id"))
+        for s in samples
+        if not _is_missing_contract_value(s.get("bearing_id"))
+    ]
+    fault_labels: List[int] = []
+    risk_binary: List[int] = []
+    for s in samples:
+        if _sample_missing_count(s, "fault_label") == 0:
+            fault_labels.append(int(s.get("fault_label")))
+        if _sample_missing_count(s, "risk_binary") == 0:
+            risk_binary.append(int(s.get("risk_binary")))
+    field_missing_counts = {
+        field: int(sum(_sample_missing_count(s, field) for s in samples))
+        for field in ("bearing_id", "condition_id", "fault_label", "risk_binary", "domain_id")
+    }
+    return {
+        "split": str(split_name),
+        "n_samples": int(len(samples)),
+        "n_unique_bearings": int(len(set(bearing_ids))),
+        "n_unique_conditions": int(len(set(condition_ids))),
+        "bearing_id_dist": _counts_from_values(bearing_ids),
+        "condition_id_dist": _counts_from_values(condition_ids),
+        "fault_label_dist": _counts_from_values(fault_labels),
+        "risk_binary_dist": _counts_from_values(risk_binary),
+        "field_missing_counts": field_missing_counts,
+        "source_hash": _stable_hash_strings(source_items),
+        "source_preview": source_items[:5],
+    }
+
+
+def _build_cwru_split_summary(
+    split_name: str,
+    indices: np.ndarray,
+    condition_ids: np.ndarray,
+    fault_labels: np.ndarray,
+    risk_labels: np.ndarray,
+    metadata: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    idx_list = [int(i) for i in np.asarray(indices, dtype=np.int64).tolist()]
+    source_items: List[str] = []
+    condition_values: List[str] = []
+    fault_values: List[int] = []
+    risk_values: List[int] = []
+    missing_condition = 0
+    for idx in idx_list:
+        meta = metadata[idx] if idx < len(metadata) else {}
+        source_items.append(
+            str(meta.get("relative_path") or meta.get("filepath") or f"sample_{idx}")
+        )
+        cid = condition_ids[idx] if idx < len(condition_ids) else "unknown"
+        if _is_missing_contract_value(cid):
+            missing_condition += 1
+        else:
+            condition_values.append(str(cid))
+        fault_values.append(int(fault_labels[idx]))
+        risk_values.append(int(risk_labels[idx]))
+    return {
+        "split": str(split_name),
+        "n_samples": int(len(idx_list)),
+        "n_unique_conditions": int(len(set(condition_values))),
+        "condition_id_dist": _counts_from_values(condition_values),
+        "fault_label_dist": _counts_from_values(fault_values),
+        "risk_binary_dist": _counts_from_values(risk_values),
+        "field_missing_counts": {
+            "domain_id": 0,
+            "condition_id": int(missing_condition),
+            "fault_label": 0,
+            "risk_binary": 0,
+        },
+        "source_hash": _stable_hash_strings(source_items),
+        "source_preview": source_items[:5],
+    }
+
+
 def _load_numpy_arrays(
     base_dir: str = "cwru_processed",
     signals_name: str = "signals.npy",
@@ -458,7 +583,7 @@ def _apply_cwru_input_mode(
     harmonic_orders: Tuple[int, ...] = (1, 2, 3),
     harmonic_bandwidth_hz: float = 5.0,
 ) -> np.ndarray:
-    if input_mode == "raw":
+    if input_mode in ("raw", "as_is"):
         return signals
     if input_mode != "raw_harmonic":
         raise ValueError(f"unsupported cwru input_mode: {input_mode}")
@@ -662,6 +787,41 @@ def get_cwru_multi_dataloaders(
     val_dataset.fault_subgroup_weight_map = fault_subgroup_weight_map
     test_dataset.fault_subgroup_weight_map = fault_subgroup_weight_map
 
+    train_summary = _build_cwru_split_summary(
+        split_name="train",
+        indices=train_indices,
+        condition_ids=condition_ids,
+        fault_labels=fault_labels,
+        risk_labels=risk_labels,
+        metadata=metadata,
+    )
+    val_summary = _build_cwru_split_summary(
+        split_name="val",
+        indices=val_indices,
+        condition_ids=condition_ids,
+        fault_labels=fault_labels,
+        risk_labels=risk_labels,
+        metadata=metadata,
+    )
+    test_summary = _build_cwru_split_summary(
+        split_name="test",
+        indices=test_indices,
+        condition_ids=condition_ids,
+        fault_labels=fault_labels,
+        risk_labels=risk_labels,
+        metadata=metadata,
+    )
+    train_dataset.split_summary = train_summary
+    val_dataset.split_summary = val_summary
+    test_dataset.split_summary = test_summary
+    test_condition_keys = sorted(test_summary.get("condition_id_dist", {}).keys())
+    val_condition_keys = sorted(val_summary.get("condition_id_dist", {}).keys())
+    resolved_test_condition_id = test_condition_keys[0] if len(test_condition_keys) == 1 else test_condition_id
+    resolved_val_condition_id = val_condition_keys[0] if len(val_condition_keys) == 1 else val_condition_id
+    for dataset in (train_dataset, val_dataset, test_dataset):
+        dataset.resolved_test_condition_id = resolved_test_condition_id
+        dataset.resolved_val_condition_id = resolved_val_condition_id
+
     contract_warnings: List[str] = []
     if len(condition_ids) != n_samples:
         _contract_warn(
@@ -844,6 +1004,48 @@ def get_dataloaders(
     test_dataset = LieGroupDataset(
         signals, labels, test_indices, channel_mean, channel_std, condition_ids=condition_ids
     )
+
+    summary_condition_ids = (
+        np.array(condition_ids, dtype=object)
+        if condition_ids is not None
+        else np.array(["unknown"] * n_samples, dtype=object)
+    )
+    summary_fault_labels = labels.astype(np.int64)
+    summary_risk_labels = labels.astype(np.int64)
+    train_summary = _build_cwru_split_summary(
+        split_name="train",
+        indices=train_indices,
+        condition_ids=summary_condition_ids,
+        fault_labels=summary_fault_labels,
+        risk_labels=summary_risk_labels,
+        metadata=metadata,
+    )
+    val_summary = _build_cwru_split_summary(
+        split_name="val",
+        indices=val_indices,
+        condition_ids=summary_condition_ids,
+        fault_labels=summary_fault_labels,
+        risk_labels=summary_risk_labels,
+        metadata=metadata,
+    )
+    test_summary = _build_cwru_split_summary(
+        split_name="test",
+        indices=test_indices,
+        condition_ids=summary_condition_ids,
+        fault_labels=summary_fault_labels,
+        risk_labels=summary_risk_labels,
+        metadata=metadata,
+    )
+    train_dataset.split_summary = train_summary
+    val_dataset.split_summary = val_summary
+    test_dataset.split_summary = test_summary
+    test_condition_keys = sorted(test_summary.get("condition_id_dist", {}).keys())
+    val_condition_keys = sorted(val_summary.get("condition_id_dist", {}).keys())
+    resolved_test_condition_id = test_condition_keys[0] if len(test_condition_keys) == 1 else test_condition_id
+    resolved_val_condition_id = val_condition_keys[0] if len(val_condition_keys) == 1 else val_condition_id
+    for dataset in (train_dataset, val_dataset, test_dataset):
+        dataset.resolved_test_condition_id = resolved_test_condition_id
+        dataset.resolved_val_condition_id = resolved_val_condition_id
 
     contract_warnings: List[str] = []
     _contract_warn(
@@ -1047,6 +1249,7 @@ def get_sound_api_cache_dataloaders(
     condition_map_path: Optional[str] = None,
     condition_policy: str = "xjtu_3cond",
     test_condition_id: Optional[str] = None,
+    val_condition_id: Optional[str] = None,
     task: str = 'hi',
     risk_semantics: str = "unified_binary",
     use_condition_weight: bool = True,
@@ -1139,6 +1342,7 @@ def get_sound_api_cache_dataloaders(
         train_samples, val_samples, test_samples = _split_sound_samples_by_condition(
             samples=samples,
             test_condition_id=test_condition_id,
+            val_condition_id=val_condition_id,
             split_ratio=split_ratio,
             seed=seed,
         )
@@ -1280,6 +1484,19 @@ def get_sound_api_cache_dataloaders(
         cache_dir, test_samples, task=task, horizon=horizon,
         channel_mean=channel_mean, channel_std=channel_std
     )
+    train_summary = _build_sound_split_summary("train", train_samples)
+    val_summary = _build_sound_split_summary("val", val_samples)
+    test_summary = _build_sound_split_summary("test", test_samples)
+    train_dataset.split_summary = train_summary
+    val_dataset.split_summary = val_summary
+    test_dataset.split_summary = test_summary
+    test_condition_keys = sorted(test_summary.get("condition_id_dist", {}).keys())
+    val_condition_keys = sorted(val_summary.get("condition_id_dist", {}).keys())
+    resolved_test_condition_id = test_condition_keys[0] if len(test_condition_keys) == 1 else test_condition_id
+    resolved_val_condition_id = val_condition_keys[0] if len(val_condition_keys) == 1 else val_condition_id
+    for dataset in (train_dataset, val_dataset, test_dataset):
+        dataset.resolved_test_condition_id = resolved_test_condition_id
+        dataset.resolved_val_condition_id = resolved_val_condition_id
     _attach_contract_warnings([train_dataset, val_dataset, test_dataset], contract_warnings)
     
     # DataLoader 闁氨鏁ら崣鍌涙殶閿涘潱um_workers>0 閺冩湹绻氶幐?worker 鏉╂稓鈻兼稉宥??閸戠尨绱?
@@ -1382,6 +1599,7 @@ def _resolve_sound_condition_id(
 def _split_sound_samples_by_condition(
     samples: List[Dict],
     test_condition_id: Optional[str],
+    val_condition_id: Optional[str],
     split_ratio: Tuple[float, float, float],
     seed: int = 42,
 ) -> Tuple[List[Dict], List[Dict], List[Dict]]:
@@ -1402,10 +1620,17 @@ def _split_sound_samples_by_condition(
         raise ValueError(f"test_condition_id 娑撳秴鐡ㄩ崷? {test_condition_id}")
 
     remaining = [c for c in condition_ids if c != test_condition_id]
-    val_condition_id = remaining[0]
+    if val_condition_id is None:
+        val_condition_id = remaining[0]
+    if val_condition_id == test_condition_id:
+        raise ValueError("val_condition_id must be different from test_condition_id")
+    if val_condition_id not in cond_groups:
+        raise ValueError(f"val_condition_id not found: {val_condition_id}")
 
     train_samples: List[Dict] = []
-    for cid in remaining[1:]:
+    for cid in remaining:
+        if cid == val_condition_id:
+            continue
         train_samples.extend(cond_groups[cid])
     val_samples = list(cond_groups[val_condition_id])
     test_samples = list(cond_groups[test_condition_id])
