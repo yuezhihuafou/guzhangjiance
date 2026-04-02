@@ -1,0 +1,4 @@
+metric,value
+test_loss,0.038736635959780254
+test_mae,0.14726965
+test_rmse,0.19681627

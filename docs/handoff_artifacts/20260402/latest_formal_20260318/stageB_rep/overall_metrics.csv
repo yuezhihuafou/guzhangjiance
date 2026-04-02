@@ -1,0 +1,10 @@
+metric,value
+test_loss,1.6622186196187112
+risk_auc,0.9993790773139348
+risk_pr_auc,0.9999684538811435
+risk_balanced_acc,0.991673741025924
+risk_normal_recall,0.9978858350951374
+fault_acc,0.8233230134158926
+fault_macro_f1,0.8389642775305781
+fault_eval_level,window
+fault_n_eval_groups,9690

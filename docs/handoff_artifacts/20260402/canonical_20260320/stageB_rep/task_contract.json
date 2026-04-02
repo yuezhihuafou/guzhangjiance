@@ -1,0 +1,35 @@
+{
+  "contract_version": "v1",
+  "data_source": "cwru",
+  "task": "multi",
+  "run_role": "stageB_transfer",
+  "feature_spec": "liegroup_v1",
+  "acceptance_gate": "gate_b_diagnosis",
+  "risk_semantics": "unified_binary",
+  "split_mode": "leave_one_condition_out",
+  "test_condition_id": "load3_rpm1730",
+  "val_condition_id": "load2_rpm1750",
+  "cwru_input_mode": "as_is",
+  "cwru_harmonic_orders": [
+    1,
+    2,
+    3
+  ],
+  "cwru_harmonic_bandwidth_hz": 5.0,
+  "multi_heads": {
+    "risk": true,
+    "fault": true,
+    "condition_aux": false
+  },
+  "label_schema": {
+    "risk_binary_definition": "risk_binary follows risk_semantics='unified_binary' (unified_binary => int(fault_label > 0)).",
+    "fault_label_definition": "fault_label is the fault class id (CWRU: 0=Normal,1=B,2=IR,3=OR; sound_api_cache: non-negative class id).",
+    "condition_id_definition": "condition_id is the operating condition identifier (load/rpm or mapped condition bucket)."
+  },
+  "warnings": [
+    "Init manifest compatibility warning (manifest.json): task mismatch: init=hi current=multi. Continue in compatibility mode.",
+    "Init manifest compatibility warning (manifest.json): data_source mismatch: init=sound_api_cache current=cwru. Continue in compatibility mode.",
+    "Init manifest compatibility warning (manifest.json): head_signature.task_head_name mismatch: init=hi_head current=multi_head. Continue in compatibility mode.",
+    "Init manifest compatibility warning (manifest.json): head_signature.head_keys mismatch: init=2 keys, current=4 keys. Continue in compatibility mode."
+  ]
+}

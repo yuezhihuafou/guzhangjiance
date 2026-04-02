@@ -1,0 +1,7 @@
+metric,value
+acc,0.8233230134158926
+macro_f1,0.8389642775305781
+eval_level,window
+n_eval_groups,9690
+labels,"[0, 1, 2, 3]"
+confusion_matrix,"[[472, 1, 0, 0], [12, 1880, 43, 309], [0, 360, 1724, 161], [64, 731, 31, 3902]]"

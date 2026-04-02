@@ -1,0 +1,26 @@
+{
+  "contract_version": "v1",
+  "data_source": "sound_api_cache",
+  "task": "hi",
+  "run_role": "stageA_pretrain",
+  "feature_spec": "liegroup_v1",
+  "acceptance_gate": "gate_a_product",
+  "risk_semantics": "unified_binary",
+  "split_mode": "leave_one_condition_out",
+  "test_condition_id": "cond_3",
+  "val_condition_id": "cond_2",
+  "cwru_input_mode": null,
+  "cwru_harmonic_orders": [],
+  "cwru_harmonic_bandwidth_hz": null,
+  "multi_heads": {
+    "risk": false,
+    "fault": false,
+    "condition_aux": false
+  },
+  "label_schema": {
+    "risk_binary_definition": "risk_binary follows risk_semantics='unified_binary' (unified_binary => int(fault_label > 0)).",
+    "fault_label_definition": "fault_label is the fault class id (CWRU: 0=Normal,1=B,2=IR,3=OR; sound_api_cache: non-negative class id).",
+    "condition_id_definition": "condition_id is the operating condition identifier (load/rpm or mapped condition bucket)."
+  },
+  "warnings": []
+}
