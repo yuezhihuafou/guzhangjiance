@@ -58,6 +58,34 @@ conda-env.yml
 .experiment_results/
 temp/
 tmp/
+tmp_*/
+*.tmp
+*.temp
+
+# Local model and sync artifacts
+*.pth
+*.bundle
+/checkpoints/
+/cmd.txt
+/_local_archive/
+/rf_model.pkl
+/backfill_errors.log
+/verify_cache_labels.log
+/数据标签.pdf
+
+# Local reports and scratch outputs
+reports/
+/experiments/outputs/
+/experiments/runs/
+experiments/reports/
+experiments/logs/
+experiments/tmp_*/
+/skills/
+
+# PID / lock style files
+*.pid
+*.pid.lock
+*.lock
 
 # OS
 Thumbs.db

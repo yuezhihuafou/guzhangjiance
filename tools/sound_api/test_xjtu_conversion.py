@@ -135,7 +135,7 @@ def test_single_file_conversion():
     print("[SUCCESS] 测试完成！所有步骤都成功")
     print("=" * 60)
     print("\n可以开始批量转换了！")
-    print("运行命令: python tools/batch_convert_xjtu_with_api.py")
+    print("运行命令: python tools/sound_api/batch_convert_xjtu.py")
     
     return True
 

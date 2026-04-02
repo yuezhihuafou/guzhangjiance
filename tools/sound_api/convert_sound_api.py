@@ -37,7 +37,6 @@ DEFAULT_API_CONFIG = {
         "Accept-Encoding": "gzip, deflate, br",
         "Authorization": "",
         "Connection": "keep-alive",
-        "Cookie": "JSESSIONID=<redacted_session>",  # ← 最新Token (2026-01-22 15:00 更新)
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "X-Requested-With": "XMLHttpRequest"
     },
@@ -64,6 +63,17 @@ def get_default_config():
         config['form_data_params'].copy(),
         config['file_param_name']
     )
+
+
+def resolve_jsessionid(explicit_value: Optional[str] = None) -> Optional[str]:
+    """Resolve JSESSIONID from CLI first, then environment."""
+    if explicit_value:
+        return explicit_value.strip()
+    for env_name in ("SOUND_API_JSESSIONID", "JSESSIONID"):
+        env_value = os.environ.get(env_name, "").strip()
+        if env_value:
+            return env_value
+    return None
 
 
 def parse_bearing_id_from_filename(filename: str) -> Optional[str]:
@@ -512,7 +522,7 @@ def main():
                        help='同时保存xlsx格式（默认仅保存JSON）')
     parser.add_argument('--api_url', type=str, help='API接口URL（可选）')
     parser.add_argument('--jsessionid', type=str, 
-                       help='Tomcat JSESSIONID token（可选，如果提供则覆盖默认token）')
+                       help='Tomcat JSESSIONID token（可选；优先级高于环境变量 SOUND_API_JSESSIONID/JSESSIONID）')
     parser.add_argument('--no-json', action='store_true',
                        help='不保存JSON格式（仅与--write-xlsx一起使用）')
     
@@ -532,12 +542,13 @@ def main():
     else:
         api_url, headers, form_data_params, file_param_name = get_default_config()
     
-    # 如果提供了JSESSIONID，更新headers中的Cookie
-    if args.jsessionid:
-        headers['Cookie'] = f"JSESSIONID={args.jsessionid}"
-        print(f"[信息] 使用自定义JSESSIONID token")
+    jsessionid = resolve_jsessionid(args.jsessionid)
+    if jsessionid:
+        headers['Cookie'] = f"JSESSIONID={jsessionid}"
+        print("[信息] 使用命令行参数或环境变量提供的 JSESSIONID")
     else:
-        print(f"[信息] 使用默认JSESSIONID token (更新于2026-01-22)")
+        headers.pop('Cookie', None)
+        print("[信息] 未提供 JSESSIONID；将不发送 Cookie 头")
     
     save_json = not args.no_json
     save_xlsx = args.write_xlsx

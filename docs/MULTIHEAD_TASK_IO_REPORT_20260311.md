@@ -1,3 +1,16 @@
+> LEGACY / HISTORICAL NOTE
+>
+> This document is preserved as a dated task-IO snapshot for earlier LOCO runs.
+> It is not the canonical description of the current formal mainline.
+>
+> For current handoff and formal-mainline definitions, use:
+> - `docs/OWNER_HANDOFF_MAINLINE.md`
+> - `docs/COMPARISON_PROTOCOL_LOCO.md`
+> - `docs/ARTIFACT_SPEC.md`
+>
+> Important mismatch: this note describes a shared backbone with three heads,
+> while the current formal mainline fixes the primary heads to `risk + fault`.
+
 # Multi-Head Task IO And Model Snapshot (2026-03-11)
 
 ## Scope

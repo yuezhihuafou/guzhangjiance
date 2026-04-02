@@ -1,3 +1,16 @@
+> LEGACY / HISTORICAL NOTE
+>
+> This document is preserved as a March 2026 baseline snapshot. It is not the
+> current owner-facing source of truth for the formal mainline.
+>
+> For handoff and current mainline rules, use:
+> - `docs/OWNER_HANDOFF_MAINLINE.md`
+> - `docs/COMPARISON_PROTOCOL_LOCO.md`
+> - `docs/ARTIFACT_SPEC.md`
+>
+> Important mismatch: this note still reflects the older three-head `risk +
+> fault + condition` discussion in parts of the text.
+
 # Current Mainline Baseline (2026-03-10)
 
 ## Purpose
