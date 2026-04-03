@@ -1,0 +1,10 @@
+regex:JSESSIONID=<redacted_session>`"'\s)]+==>JSESSIONID=<redacted_session>
+<remote_host>==><remote_host>
+/remote/product_workspace==>/remote/product_workspace
+/remote/mainline_workspace==>/remote/mainline_workspace
+/remote/harm_workspace==>/remote/harm_workspace
+/remote/workspace==>/remote/workspace
+/remote/home/<user>==>/remote/home/<user>
+regex:\bswy\b==><remote_user>
+<redacted_user_id>==><redacted_user_id>
+
